@@ -1,0 +1,101 @@
+use super::*;
+
+impl App {
+    // ---------- tabovi ----------
+
+    pub(super) fn sync_tabs(&self) {
+        let active = self.active.get();
+        let items: Vec<TabItem> = self
+            .tabs
+            .borrow()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| TabItem {
+                title: p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+                    .into(),
+                active: i == active,
+            })
+            .collect();
+        self.tab_model.set_vec(items);
+    }
+
+    /// Otvori fajl u novom tabu (ili pređi na tab ako je već otvoren).
+    pub(super) fn open_tab(&self, path: PathBuf) {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let existing = self.tabs.borrow().iter().position(|p| *p == path);
+        match existing {
+            Some(i) => self.switch_to(i),
+            None => {
+                self.tabs.borrow_mut().push(path.clone());
+                self.active.set(self.tabs.borrow().len() - 1);
+                self.sync_tabs();
+                self.open(path);
+            }
+        }
+    }
+
+    pub(super) fn switch_to(&self, i: usize) {
+        let path = {
+            let tabs = self.tabs.borrow();
+            if i >= tabs.len() || i == self.active.get() {
+                return;
+            }
+            tabs[i].clone()
+        };
+        self.active.set(i);
+        self.sync_tabs();
+        self.open(path);
+    }
+
+    pub(super) fn step_tab(&self, delta: i32) {
+        let n = self.tabs.borrow().len() as i32;
+        if n > 1 {
+            self.switch_to(((self.active.get() as i32 + delta).rem_euclid(n)) as usize);
+        }
+    }
+
+    pub(super) fn close_tab(&self, i: usize) {
+        if i >= self.tabs.borrow().len() {
+            return;
+        }
+        self.remember_current();
+        self.tabs.borrow_mut().remove(i);
+        let n = self.tabs.borrow().len();
+        let active = self.active.get();
+        if n == 0 {
+            self.active.set(0);
+            self.close_doc();
+        } else if i == active {
+            let next = i.min(n - 1);
+            self.active.set(next);
+            let path = self.tabs.borrow()[next].clone();
+            self.open(path);
+        } else if i < active {
+            self.active.set(active - 1);
+        }
+        self.sync_tabs();
+    }
+
+    /// Nema više otvorenih tabova: vrati početni ekran.
+    pub(super) fn close_doc(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.shared.gen.fetch_add(1, Relaxed);
+        self.shared.search.fetch_add(1, Relaxed);
+        self.shared.sel.fetch_add(1, Relaxed);
+        self.shared.doc.fetch_add(1, Relaxed);
+        self.v.borrow_mut().reset_document();
+        self.model.set_vec(vec![]);
+        self.toc_model.set_vec(vec![]);
+        *self.cur_path.borrow_mut() = None;
+        ui.set_has_doc(false);
+        ui.set_ask_password(false);
+        ui.set_doc_title("".into());
+        ui.set_status_text("".into());
+        ui.set_search_info("".into());
+        ui.set_page_count(0);
+        ui.set_page_text("".into());
+    }
+}

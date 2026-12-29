@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Papirus
+GenericName=PDF pregledač
+Comment=Brzi i lagani PDF pregledač
+Exec=papirus %f
+Icon=application-pdf
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupWMClass=papirus
