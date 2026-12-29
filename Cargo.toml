@@ -1,6 +1,6 @@
 [package]
 name = "papirus"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Brzi i lagani PDF pregledač napravljen sa Rust-om i Slint UI"
@@ -10,6 +10,7 @@ keywords = ["pdf", "slint", "viewer", "gui"]
 categories = ["gui", "multimedia"]
 
 [dependencies]
+tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint = { version = "1.18.1", features = ["backend-winit", "unstable-winit-030", "renderer-femtovg", "compat-1-2"] }

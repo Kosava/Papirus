@@ -14,5 +14,5 @@ jobs:
       - run: cargo test --locked
       - name: Fetch and verify PDFium
         run: python3 packaging/pdfium.py "$RUNNER_TEMP/pdfium"
-      - name: Test reading, search, links and rendering
-        run: LD_LIBRARY_PATH="$RUNNER_TEMP/pdfium" cargo test --locked pdfium_reading_pipeline -- --ignored
+      - name: Test PDF reading, rendering and annotations
+        run: LD_LIBRARY_PATH="$RUNNER_TEMP/pdfium" cargo test --locked -- --ignored --skip measure_pdf

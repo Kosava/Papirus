@@ -75,6 +75,10 @@ impl App {
     }
 
     pub(super) fn open_print(&self) {
+        if self.ui.upgrade().is_some_and(|ui| ui.get_dirty()) || self.editor.busy() {
+            self.toast("Sačuvaj kopiju pre štampanja");
+            return;
+        }
         let Some(ui) = self.ui.upgrade() else { return };
         if self.cur_path.borrow().is_none() || self.v.borrow().sizes.is_empty() {
             return;

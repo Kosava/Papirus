@@ -35,6 +35,15 @@ Prvi cilj je pouzdano čitanje velikih dokumenata. Prioritet imaju greške koje 
 - [x] Ponovo učitati izmenjeni PDF uz očuvanje položaja.
 - [x] Razdvojiti tamnu temu interfejsa od prikaza same PDF strane.
 
+## Anotacije
+
+- [x] Obeležiti tekst preko više redova i strana i dodati Unicode beleške.
+- [x] Pregledati, menjati i brisati tekstualne beleške i komentare na markerima.
+- [x] Čuvati nacrte zasebno po tabu i izvesti novi PDF bez prepisivanja postojećih fajlova.
+- [x] Proveriti upis, ponovno otvaranje i očuvanje linkova u PDFium-u i Poppler-u.
+- [ ] Izmeriti potrošnju memorije pri izmeni velike skenirane knjige.
+- [ ] Dodati poništavanje i vraćanje izmena i izbor boje markera.
+
 ## Završeno
 
 - [x] Dodati podešavanja, ikonicu i dijalog sa verzijom i vezom do projekta.

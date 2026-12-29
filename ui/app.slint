@@ -1,3 +1,4 @@
+import { AnnotationDialog, AnnotationItem } from "annotations.slint";
 import { Tabs, TabItem } from "tabs.slint";
 import { Results, SearchRow } from "results.slint";
 import { Presentation } from "presentation.slint";
@@ -47,7 +48,7 @@ component Sep inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: root.doc-title == "" ? "Papirus" : root.doc-title + " — Papirus";
+    title: root.doc-title == "" ? "Papirus" : (root.dirty ? "• " : "") + root.doc-title + " — Papirus";
     icon: @image-url("papirus.svg");
     in property <string> version;
     in property <[int]> marks;
@@ -106,6 +107,10 @@ export component AppWindow inherits Window {
     in-out property <bool> sidebar-visible: false;
 
     // ---- događaji ka Rust-u ----
+    in property <[AnnotationItem]> annotations;
+    in property <bool> dirty;
+    in property <bool> edit-busy;
+    callback note-action(string,int,int,string);
     callback command(string);
     callback goto-page(string);
     callback search-submit(string);
@@ -187,6 +192,7 @@ export component AppWindow inherits Window {
 
     fs := FocusScope {
         key-pressed(e) => {
+            if (root.edit-busy) { return accept; }
             if (root.presenting) {
                 if (e.text == Key.Escape || e.text == Key.F5) { root.command("slide-close"); }
                 else if (e.text == Key.Home) { root.command("slide-first"); }
@@ -198,6 +204,12 @@ export component AppWindow inherits Window {
             if (root.dialog != 0) {
                 if (e.text == Key.Escape) { root.dialog = 0; fs.focus(); }
                 return accept;
+            }
+            if (root.has-doc && !root.print-open && e.modifiers.control) {
+                if (e.text == "h") { root.command("highlight"); return accept; }
+                if (e.text == "m") { root.dialog = 4; return accept; }
+                if (e.text == "s") { root.command("save-copy"); return accept; }
+                if (e.text == "j") { root.command("annotations"); return accept; }
             }
             if (e.modifiers.control && e.text == "b") { root.command("bookmark"); return accept; }
             if (e.modifiers.control && e.text == ",") { root.dialog = 1; return accept; }
@@ -265,6 +277,7 @@ export component AppWindow inherits Window {
                 background: Theme.bar; border-color: Theme.line; border-width: 1px; border-radius: 6px;
                 VerticalLayout {
                     padding: 6px; spacing: 2px;
+                    ToolButton { text: "Anotacije  ·  Ctrl+J"; enabled: root.has-doc; clicked => { more.close(); root.command("annotations"); } }
                     ToolButton { text: "Podešavanja"; clicked => { more.close(); root.dialog = 1; } }
                     ToolButton { text: "Obeleži / ukloni stranu"; enabled: root.has-doc; clicked => { more.close(); root.command("bookmark"); } }
                     ToolButton { text: "Obeleživači"; enabled: root.has-doc; clicked => { more.close(); root.sidebar-visible = true; root.show-results = false; root.bookmarks = true; } }
@@ -396,6 +409,7 @@ export component AppWindow inherits Window {
                         text: Theme.dark ? "Svetla" : "Tamna";
                         clicked => { root.command("theme"); }
                     }
+                    if root.dirty : ToolButton { text: "Sačuvaj…"; clicked => { root.command("save-copy"); } }
                     ToolButton { text: "⋯"; clicked => { more.show(); } }
                 }
 
@@ -536,6 +550,11 @@ export component AppWindow inherits Window {
                         Menu {
                             MenuItem { title: "Otvori PDF…"; activated => { root.command("open"); } }
                             MenuItem { title: "Vrati zatvoreni tab"; activated => { root.command("reopen-tab"); } }
+                            MenuSeparator {}
+                            MenuItem { title: "Marker  ·  Ctrl+H"; enabled: root.has-doc; activated => { root.command("highlight"); } }
+                            MenuItem { title: "Nova beleška  ·  Ctrl+M"; enabled: root.has-doc; activated => { root.dialog = 4; } }
+                            MenuItem { title: "Anotacije  ·  Ctrl+J"; enabled: root.has-doc; activated => { root.command("annotations"); } }
+                            MenuItem { title: "Sačuvaj kopiju…"; enabled: root.dirty; activated => { root.command("save-copy"); } }
                             MenuSeparator {}
                             MenuItem { title: "Kopiraj"; enabled: root.has-doc; activated => { root.command("copy"); } }
                             MenuItem { title: "Izaberi sve"; enabled: root.has-doc; activated => { root.command("select-all"); } }
@@ -695,7 +714,15 @@ export component AppWindow inherits Window {
             slide: root.slide-image; page: root.slide-number; count: root.page-count;
             action(cmd) => { root.command(cmd); }
         }
-        if root.dialog != 0 : Rectangle {
+        if root.dialog == 3 || root.dialog == 4 : AnnotationDialog {
+            entries: root.annotations;
+            new-note: root.dialog == 4;
+            current: root.current-page;
+            dirty: root.dirty;
+            dismiss => { root.dialog = 0; fs.focus(); }
+            action(cmd,p,i,body) => { root.note-action(cmd,p,i,body); }
+        }
+        if root.dialog == 1 || root.dialog == 2 : Rectangle {
             background: #00000088;
             TouchArea { clicked => { root.dialog = 0; fs.focus(); } }
             Rectangle {
@@ -723,6 +750,15 @@ export component AppWindow inherits Window {
                     }
                     Button { text: "Zatvori"; primary: true; clicked => { root.dialog = 0; fs.focus(); } }
                 }
+            }
+        }
+        if root.edit-busy : Rectangle {
+            background: #00000066;
+            TouchArea {}
+            Rectangle {
+                width: 210px; height: 52px;
+                background: Theme.bar; border-radius: 8px;
+                Text { text: "Obrada PDF-a…"; horizontal-alignment: center; vertical-alignment: center; color: Theme.text; }
             }
         }
         if root.toast != "" : Rectangle {

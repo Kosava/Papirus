@@ -178,3 +178,98 @@ fn drag_tab_open_result_and_control_slides() {
     );
     ui.hide().unwrap();
 }
+
+#[test]
+fn annotation_dialog_and_shortcuts() {
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        renderer_name: Some("software".into()),
+        ..Default::default()
+    })))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.set_has_doc(true);
+    ui.set_dirty(true);
+    ui.set_page_count(25);
+    ui.set_current_page(2);
+    ui.set_annotations(ModelRc::from(Rc::new(VecModel::from(vec![
+        AnnotationItem {
+            page: 2,
+            index: 1,
+            highlight: true,
+            body: "".into(),
+        },
+        AnnotationItem {
+            page: 3,
+            index: 0,
+            highlight: false,
+            body: "Proveri ovaj pasus. Читање".into(),
+        },
+    ]))));
+    let commands = Rc::new(RefCell::new(vec![]));
+    let capture = commands.clone();
+    ui.on_command(move |s| capture.borrow_mut().push(s.to_string()));
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(640, 360));
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    slint::platform::update_timers_and_animations();
+    let key = |text: SharedString, down: bool| {
+        ui.window().dispatch_event(if down {
+            WindowEvent::KeyPressed { text }
+        } else {
+            WindowEvent::KeyReleased { text }
+        })
+    };
+    key(Key::Control.into(), true);
+    for k in ["h", "s", "j", "m"] {
+        key(k.into(), true);
+        key(k.into(), false);
+    }
+    key(Key::Control.into(), false);
+    assert_eq!(
+        *commands.borrow(),
+        ["highlight", "save-copy", "annotations"]
+    );
+    assert_eq!(ui.get_dialog(), 4);
+    let note = ui.window().take_snapshot().unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let capture = events.clone();
+    ui.on_note_action(move |op, page, index, body| {
+        capture
+            .borrow_mut()
+            .push((op.to_string(), page, index, body.to_string()))
+    });
+    let click = |x, y| {
+        let position = slint::LogicalPosition::new(x, y);
+        let button = slint::platform::PointerEventButton::Left;
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            ui.window().dispatch_event(event);
+        }
+    };
+    click(90., 110.);
+    for c in "Čaj".chars() {
+        key(c.to_string().into(), true);
+        key(c.to_string().into(), false);
+    }
+    ui.window().take_snapshot().unwrap();
+    click(552., 310.);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[("write".to_string(), 2, -1, "Čaj".to_string())]
+    );
+    ui.set_dialog(0);
+    ui.window().take_snapshot().unwrap();
+    ui.set_dialog(3);
+    let list = ui.window().take_snapshot().unwrap();
+    click(444., 100.);
+    assert_eq!(
+        events.borrow().last().unwrap(),
+        &("jump".to_string(), 2, 1, String::new())
+    );
+    assert!(note.as_bytes() != list.as_bytes());
+    ui.hide().unwrap();
+}

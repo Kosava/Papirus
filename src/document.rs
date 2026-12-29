@@ -2,7 +2,7 @@ use super::*;
 
 // ──────────────────────────── radnik (PDFium nit) ────────────────────────────
 
-fn bind_pdfium() -> Result<Box<dyn PdfiumLibraryBindings>, PdfiumError> {
+pub(super) fn bind_pdfium() -> Result<Box<dyn PdfiumLibraryBindings>, PdfiumError> {
     // 1) pored izvršnog fajla, 2) sistemska biblioteka (npr. /usr/lib/libpdfium.so)
     if let Some(dir) = std::env::current_exe()
         .ok()
@@ -159,7 +159,35 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
 
         for (idx, cmd) in batch.into_iter().enumerate() {
             match cmd {
-                Cmd::Open(path, pw, serial) => match {
+                Cmd::ListNotes(serial) => {
+                    if serial != shared.doc.load(Relaxed) {
+                        continue;
+                    }
+                    let result = doc
+                        .as_ref()
+                        .ok_or_else(|| "Nema dokumenta".to_string())
+                        .and_then(|d| annotations::list(d).map_err(|e| e.to_string()));
+                    post(move |app| app.notes_ready(result));
+                }
+                Cmd::Edit(edit, serial) => {
+                    if serial != shared.doc.load(Relaxed) {
+                        continue;
+                    }
+                    let result = doc
+                        .as_ref()
+                        .ok_or_else(|| "Nema dokumenta".to_string())
+                        .and_then(|d| annotations::edited(&pdfium, d, edit))
+                        .and_then(|bytes| {
+                            let updated = pdfium
+                                .load_pdf_from_reader(std::io::Cursor::new(bytes.clone()), None)
+                                .map_err(|e| e.to_string())?;
+                            doc = Some(updated);
+                            cache.clear();
+                            Ok(bytes)
+                        });
+                    post(move |app| app.edit_ready(result));
+                }
+                Cmd::Open(path, pw, serial, draft) => match {
                     if serial != shared.doc.load(Relaxed) {
                         continue;
                     }
@@ -167,7 +195,12 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
                     // Dokument drži pozajmicu lozinke, pa je „curimo“ (nekoliko bajtova po otvaranju zaštićenog fajla).
                     let pw_ref: Option<&'static str> =
                         pw.as_ref().map(|s| &*Box::leak(s.clone().into_boxed_str()));
-                    pdfium.load_pdf_from_file(&path, pw_ref)
+                    match draft {
+                        Some(bytes) => {
+                            pdfium.load_pdf_from_reader(std::io::Cursor::new(bytes), None)
+                        }
+                        None => pdfium.load_pdf_from_file(&path, pw_ref),
+                    }
                 } {
                     Ok(d) => {
                         cache.clear();

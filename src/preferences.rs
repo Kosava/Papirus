@@ -199,7 +199,9 @@ impl App {
 
     pub(super) fn check_file(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_presenting()
+        if self.editor.busy()
+            || ui.get_dirty()
+            || ui.get_presenting()
             || !ui.get_auto_reload()
             || !ui.get_has_doc()
             || ui.get_print_open()

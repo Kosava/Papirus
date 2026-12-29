@@ -16,6 +16,17 @@ Pretraga prikazuje pogotke dok obrađuje ostatak dokumenta. Oznaka `2/5…` zna�
 
 Papirus pamti putanje, položaj i zum za najviše 30 dokumenata u `$XDG_CONFIG_HOME/papirus/recent.tsv` (obično `~/.config/papirus/recent.tsv`). Za brisanje istorije zatvori Papirus i ukloni taj fajl. Rotacija važi samo tokom pregleda.
 
+### Anotacije u 0.5.0
+
+1. Izaberi tekst i pritisni **Ctrl+H** za žuti marker. Selekcija može da obuhvati više redova i strana. Svaka strana dobija zaseban marker.
+2. Pritisni **Ctrl+M**, napiši belešku za trenutnu stranu i klikni na **Primeni**.
+3. Otvori **Ctrl+J** ili **⋯ → Anotacije**. Iz liste možeš da odeš na stranu, izmeniš tekst beleške, dodaš komentar markeru ili obrišeš anotaciju.
+4. Pritisni **Ctrl+S** i izaberi **novo ime**. Papirus otvara sačuvanu kopiju u istom tabu. Postojeći fajlovi, uključujući original, ostaju netaknuti.
+
+Tačka ispred naslova označava nesnimljen nacrt. Nacrti ostaju u memoriji pri prelasku iz taba u tab. Sačuvaj ih pre štampe i izlaska. Obnova sesije pamti putanje, a nacrti se gube ako se proces prekine. Automatsko učitavanje je pauzirano dok dokument ima nesnimljene izmene.
+
+Papirus upisuje standardne PDF anotacije tipa Highlight i Text. Potpisani i zaštićeni dokumenti otvaraju se samo za čitanje. Marker zahteva tekstualni sloj. Na sken možeš dodati belešku. Obrada velikih dokumenata može privremeno zahtevati više memorije jer se izmene primenjuju na kopiji.
+
 ### Novosti u 0.4.0
 
 - **Rezultati pretrage** — pokreni pretragu sa Ctrl+F i Enter. Kartica „Nađi” prikazuje strane i broj pogodaka. Klik vodi na prvi pogodak na izabranoj strani. F3 i Shift+F3 prolaze kroz pojedinačne pogotke.
@@ -80,6 +91,10 @@ Paket uključuje PDFium. Trenutni PKGBUILD preskače proveru kontrolne sume te a
 | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PgDn / PgUp | Sledeći / prethodni tab |
 | Ctrl+W | Zatvori tab |
 | Ctrl+Shift+T | Vrati zatvoreni tab |
+| Ctrl+H | Obeleži izabrani tekst markerom |
+| Ctrl+M | Dodaj belešku na trenutnu stranu |
+| Ctrl+J | Pregledaj i izmeni anotacije |
+| Ctrl+S | Sačuvaj nacrt kao novi PDF |
 | Ctrl+B | Dodaj ili ukloni obeleživač |
 | Ctrl+, | Podešavanja |
 | F1 | O Papirusu |
@@ -115,6 +130,7 @@ Jedinični testovi rade bez grafičke sesije, instaliranog PDFium-a i štampača
 | Raspored, zum i kretanje | `src/layout.rs`, `src/navigation.rs` |
 | Tekst i pretraga | `src/selection.rs`, `src/search.rs` |
 | Tabovi, istorija dokumenata i štampa | `src/tabs.rs`, `src/session.rs`, `src/preferences.rs`, `src/printing.rs` |
+| Anotacije i nacrti | `src/annotations.rs`, `src/editor.rs`, `ui/annotations.slint` |
 | Prezentacija | `src/presentation.rs`, `ui/presentation.slint` |
 | Interfejs | `ui/app.slint`, `ui/theme.slint`, `ui/tabs.slint`, `ui/results.slint`, `ui/thumbnails.slint` |
 
@@ -128,13 +144,13 @@ Izvorni kod Papirusa je pod [MIT licencom](LICENSE). PDFium i druge zavisnosti i
 
 Pokreni `bash packaging/build-test.sh` za pripremu razvojnog paketa za x86_64. Ako već imaš paket u korenu projekta, pokreni `bash probaj.sh` za pregled testnog PDF-a bez instalacije ili `bash probaj.sh /putanja/do/dokumenta.pdf` za svoj dokument.
 
-Za instalaciju razvojnog paketa koristi `sudo pacman -U ./papirus-0.4.0-1-x86_64.pkg.tar.zst`. Pri prvom pokretanju iz terminala pokretač koristi sistemski PDFium ako postoji u `/usr/lib`. U suprotnom preuzima izdanje 8044 sa GitHuba, proverava SHA-256 iz metapodataka izdanja i čuva biblioteku u korisničkom kešu. Za to su potrebni Python 3 i internet.
+Za instalaciju razvojnog paketa koristi `sudo pacman -U ./papirus-0.5.0-1-x86_64.pkg.tar.zst`. Pri prvom pokretanju iz terminala pokretač koristi sistemski PDFium ako postoji u `/usr/lib`. U suprotnom preuzima izdanje 8044 sa GitHuba, proverava SHA-256 iz metapodataka izdanja i čuva biblioteku u korisničkom kešu. Za to su potrebni Python 3 i internet.
 
 Za integracioni test sa stvarnim PDF-om pokreni iz korena projekta:
 
 ```sh
 python3 packaging/pdfium.py "$PWD/target/pdfium"
-LD_LIBRARY_PATH="$PWD/target/pdfium" cargo test --locked pdfium_reading_pipeline -- --ignored
+LD_LIBRARY_PATH="$PWD/target/pdfium" cargo test --locked -- --ignored --skip measure_pdf
 ```
 
 ## Merenje performansi

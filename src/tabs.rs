@@ -11,11 +11,18 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, p)| TabItem {
-                title: p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-                    .into(),
+                title: format!(
+                    "{}{}",
+                    if self.editor.draft(p).is_some() {
+                        "• "
+                    } else {
+                        ""
+                    },
+                    p.file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                )
+                .into(),
                 active: i == active,
             })
             .collect();
@@ -27,6 +34,9 @@ impl App {
 
     /// Otvori fajl u novom tabu (ili pređi na tab ako je već otvoren).
     pub(super) fn open_tab(&self, path: PathBuf) {
+        if self.editor.busy() {
+            return;
+        }
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         self.closed.borrow_mut().retain(|p| p != &path);
         let existing = self.tabs.borrow().iter().position(|p| *p == path);
@@ -42,6 +52,9 @@ impl App {
     }
 
     pub(super) fn switch_to(&self, i: usize) {
+        if self.editor.busy() {
+            return;
+        }
         let path = {
             let tabs = self.tabs.borrow();
             if i >= tabs.len() || i == self.active.get() {
@@ -63,6 +76,10 @@ impl App {
 
     pub(super) fn close_tab(&self, i: usize) {
         if i >= self.tabs.borrow().len() {
+            return;
+        }
+        let target = self.tabs.borrow()[i].clone();
+        if !self.editor.confirm_close(&target) {
             return;
         }
         self.remember_current();
@@ -97,6 +114,8 @@ impl App {
         self.reset_thumbnails(0);
         *self.cur_path.borrow_mut() = None;
         ui.set_has_doc(false);
+        ui.set_dirty(false);
+        ui.set_annotations(ModelRc::default());
         ui.set_ask_password(false);
         ui.set_doc_title("".into());
         ui.set_status_text("".into());
@@ -117,6 +136,9 @@ fn remember_closed(history: &mut Vec<PathBuf>, path: PathBuf) {
 
 impl App {
     pub(super) fn reopen_tab(&self) {
+        if self.editor.busy() {
+            return;
+        }
         let path = self.closed.borrow_mut().pop();
         if let Some(path) = path {
             self.open_tab(path);
@@ -165,6 +187,9 @@ fn reorder<T>(tabs: &mut Vec<T>, active: usize, from: usize, to: usize) -> usize
 }
 impl App {
     pub(super) fn move_tab(&self, from: usize, to: usize) {
+        if self.editor.busy() {
+            return;
+        }
         let active = reorder(&mut self.tabs.borrow_mut(), self.active.get(), from, to);
         self.active.set(active);
         self.sync_tabs();

@@ -21,8 +21,10 @@ use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
 
+mod annotations;
 mod app;
 mod document;
+mod editor;
 mod layout;
 mod navigation;
 mod preferences;
@@ -96,7 +98,9 @@ enum Cmd {
         id: u64,
         inverted: bool,
     },
-    Open(PathBuf, Option<String>, u64),
+    Open(PathBuf, Option<String>, u64, Option<Arc<[u8]>>),
+    Edit(annotations::Edit, u64),
+    ListNotes(u64),
     Thumbnail {
         page: usize,
         doc: u64,
@@ -263,6 +267,7 @@ impl View {
 }
 
 struct App {
+    editor: editor::Editor,
     slide: std::cell::Cell<Option<presentation::Slide>>,
     results: Rc<VecModel<SearchRow>>,
     prefs: RefCell<preferences::Preferences>,
@@ -309,6 +314,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let results = Rc::new(VecModel::<SearchRow>::default());
     ui.set_results(ModelRc::from(results.clone()));
     let app = Rc::new(App {
+        editor: editor::Editor::default(),
         slide: std::cell::Cell::new(None),
         results,
         prefs: RefCell::new(preferences::Preferences::load()),
@@ -350,6 +356,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(move |app| app.drop_pdf(path));
         }
         EventResult::Propagate
+    });
+    ui.on_note_action({
+        let app = app.clone();
+        move |action, page, index, text| {
+            app.note_action(action.as_str(), page, index, text.to_string())
+        }
     });
     ui.on_command({
         let app = app.clone();
@@ -432,6 +444,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.window().on_close_requested({
         let app = app.clone();
         move || {
+            if !app.editor.confirm_exit() {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
             app.remember_current();
             app.save_preferences();
             slint::CloseRequestResponse::HideWindow

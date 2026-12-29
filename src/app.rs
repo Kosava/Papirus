@@ -29,7 +29,11 @@ impl App {
         self.clear_results();
         ui.set_search_info("".into());
         ui.set_status_text("Otvaram…".into());
-        let _ = self.tx.send(Cmd::Open(path, None, doc));
+        let draft = self.editor.draft(&path);
+        ui.set_dirty(draft.is_some());
+        ui.set_annotations(ModelRc::default());
+        ui.set_dialog(0);
+        let _ = self.tx.send(Cmd::Open(path, None, doc, draft));
     }
 
     pub(super) fn need_password(&self, path: PathBuf, retry: bool) {
@@ -56,9 +60,12 @@ impl App {
             ui.set_ask_password(false);
             ui.set_status_text("Otvaram…".into());
         }
-        let _ = self
-            .tx
-            .send(Cmd::Open(path, Some(pw), self.shared.doc.load(Relaxed)));
+        let _ = self.tx.send(Cmd::Open(
+            path,
+            Some(pw),
+            self.shared.doc.load(Relaxed),
+            None,
+        ));
     }
 }
 impl App {
@@ -145,6 +152,9 @@ impl App {
                 self.present(cmd)
             }
             "slide-close" => self.end_show(),
+            "highlight" if ui.get_has_doc() => self.highlight(),
+            "save-copy" => self.save_copy(),
+            "annotations" => self.note_action("list", 0, 0, String::new()),
             "settings" => self.save_preferences(),
             "theme" => self.toggle_theme(),
             "bookmark" => self.bookmark(),
