@@ -7,13 +7,17 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         self.remember_current();
+        self.reload.set(None);
+        *self.watch.borrow_mut() = preferences::Watch::new(&path);
         *self.restore.borrow_mut() = self.saved.borrow().iter().find(|s| s.path == path).cloned();
         *self.cur_path.borrow_mut() = Some(path.clone());
 
         self.shared.gen.fetch_add(1, Relaxed);
         self.shared.search.fetch_add(1, Relaxed);
         self.shared.sel.fetch_add(1, Relaxed);
-        self.shared.doc.fetch_add(1, Relaxed);
+        let doc = self.shared.doc.fetch_add(1, Relaxed) + 1;
+        self.reset_thumbnails(0);
+        self.pending_pw.borrow_mut().take();
         self.v.borrow_mut().reset_document();
         self.model.set_vec(vec![]);
         self.toc_model.set_vec(vec![]);
@@ -23,7 +27,7 @@ impl App {
         ui.set_ask_password(false);
         ui.set_search_info("".into());
         ui.set_status_text("Otvaram…".into());
-        let _ = self.tx.send(Cmd::Open(path, None));
+        let _ = self.tx.send(Cmd::Open(path, None, doc));
     }
 
     pub(super) fn need_password(&self, path: PathBuf, retry: bool) {
@@ -50,7 +54,9 @@ impl App {
             ui.set_ask_password(false);
             ui.set_status_text("Otvaram…".into());
         }
-        let _ = self.tx.send(Cmd::Open(path, Some(pw)));
+        let _ = self
+            .tx
+            .send(Cmd::Open(path, Some(pw), self.shared.doc.load(Relaxed)));
     }
 }
 impl App {
@@ -67,11 +73,16 @@ impl App {
             self.show_error("PDF nema nijednu stranu".into());
             return;
         }
+        let reload = self.reload.take();
         let restore = self.restore.borrow_mut().take();
         {
             let mut v = self.v.borrow_mut();
             v.raw = sizes.clone();
             v.sizes = sizes;
+            if let Some((rot, _, _)) = reload {
+                v.rot = rot;
+                v.recompute_sizes();
+            }
             v.have = vec![0; n];
             v.req = vec![0; n];
             v.links = vec![None; n];
@@ -100,9 +111,12 @@ impl App {
 
         ui.set_doc_title(title.into());
         ui.set_page_count(n as i32);
+        self.reset_thumbnails(n);
+        self.refresh_marks();
+        ui.set_show_thumbs(!has_toc || reload.is_some_and(|r| r.2));
         ui.set_has_doc(true);
         ui.set_status_text("".into());
-        ui.set_sidebar_visible(has_toc);
+        ui.set_sidebar_visible(reload.map_or(has_toc, |r| r.1));
         ui.set_scroll_y(0.0);
         match restore {
             Some(r) => self.relayout_at(Anchor::At(r.page.min(n - 1), r.ratio.clamp(0.0, 1.0))),
@@ -123,6 +137,18 @@ impl App {
                     .pick_file()
                 {
                     self.open_tab(path);
+                }
+            }
+            "settings" => self.save_preferences(),
+            "theme" => self.toggle_theme(),
+            "bookmark" => self.bookmark(),
+            "github" => open_uri(env!("CARGO_PKG_REPOSITORY")),
+            "reopen-tab" => self.reopen_tab(),
+            "invert" => {
+                ui.set_inverted(!ui.get_inverted());
+                self.save_preferences();
+                if ui.get_has_doc() {
+                    self.relayout(true);
                 }
             }
             "zoom-in" => self.zoom_step(1.25),

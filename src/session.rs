@@ -46,7 +46,7 @@ impl Saved {
     }
 }
 
-fn state_file() -> Option<PathBuf> {
+pub(super) fn state_file() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)

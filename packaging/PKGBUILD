@@ -1,0 +1,21 @@
+# Local testing package. Stage the compiled executable next to this recipe.
+pkgname=papirus
+pkgver=0.3.0
+pkgrel=1
+arch=('x86_64')
+pkgdesc='Papirus PDF viewer (test build, downloads PDFium on first use)'
+url=https://github.com/Kosava/Papirus
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'fontconfig' 'libxkbcommon' 'mesa' 'python' 'bash')
+optdepends=('xdg-utils: otvaranje linkova' 'cups: štampa')
+options=('!debug' '!strip')
+package() {
+    cd "$startdir"
+    install -Dm755 papirus "$pkgdir/usr/lib/papirus/papirus"
+    install -Dm644 pdfium.py "$pkgdir/usr/lib/papirus/pdfium.py"
+    install -Dm755 launch "$pkgdir/usr/bin/papirus"
+    install -Dm644 papirus.desktop "$pkgdir/usr/share/applications/papirus.desktop"
+    install -Dm644 papirus.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/papirus.svg"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/papirus/LICENSE"
+    install -Dm644 reading.pdf "$pkgdir/usr/share/papirus/reading.pdf"
+}

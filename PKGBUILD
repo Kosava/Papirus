@@ -1,7 +1,7 @@
 # Maintainer: Kosava <10569739+Kosava@users.noreply.github.com>
 
 pkgname=papirus
-pkgver=0.1.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Brzi i lagani PDF pregledač napravljen sa Rust-om i Slint UI"
 arch=('x86_64')
@@ -27,6 +27,9 @@ prepare() {
     cp "$startdir/LICENSE" .
     cp "$startdir/src/"*.rs src/
     cp "$startdir/ui/"*.slint ui/
+    cp "$startdir/ui/papirus.svg" ui/
+    mkdir -p tests/fixtures
+    cp "$startdir/tests/fixtures/reading.pdf" tests/fixtures/
 
     export RUSTUP_TOOLCHAIN=stable
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
@@ -48,6 +51,7 @@ package() {
     install -Dm755 "lib/libpdfium.so" "$pkgdir/usr/lib/libpdfium.so"
 
     install -Dm644 "$startdir/${pkgname}.desktop" "$pkgdir/usr/share/applications/${pkgname}.desktop"
+    install -Dm644 "$startdir/ui/papirus.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/papirus.svg"
 
     install -Dm644 "project/LICENSE" "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
 }

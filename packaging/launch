@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+prefix=$(dirname "$(readlink -f "$0")")/../lib/papirus
+runtime="${XDG_CACHE_HOME:-$HOME/.cache}/papirus/pdfium-8044"
+if [[ ! -f /usr/lib/libpdfium.so ]]; then
+    python3 "$prefix/pdfium.py" "$runtime"
+    export LD_LIBRARY_PATH="$runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+exec "$prefix/papirus" "$@"

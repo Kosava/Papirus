@@ -112,8 +112,32 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
     let mut doc: Option<PdfDocument> = None;
     let mut cache = TextCache::default();
 
-    while let Ok(first) = rx.recv() {
-        // Pokupi sve što se u međuvremenu nagomilalo, pa obradi redom.
+    let mut pending: Option<SearchJob> = None;
+    loop {
+        // Dok pretraga traje, proveri red pre svake grupe strana.
+        let first = if pending.is_some() {
+            match rx.try_recv() {
+                Ok(cmd) => cmd,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    let mut job = pending.take().unwrap();
+                    let Some(d) = doc.as_ref() else { continue };
+                    if let Some((hits, done)) = job.advance(d, &shared.search) {
+                        let id = job.id;
+                        if done || !hits.is_empty() {
+                            post(move |app| app.on_search_batch(id, hits, done));
+                        }
+                        if !done {
+                            pending = Some(job);
+                        }
+                    }
+                    continue;
+                }
+            }
+        } else {
+            let Ok(cmd) = rx.recv() else { break };
+            cmd
+        };
         let mut batch = vec![first];
         batch.extend(rx.try_iter());
 
@@ -122,7 +146,11 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
 
         for (idx, cmd) in batch.into_iter().enumerate() {
             match cmd {
-                Cmd::Open(path, pw) => match {
+                Cmd::Open(path, pw, serial) => match {
+                    if serial != shared.doc.load(Relaxed) {
+                        continue;
+                    }
+                    pending = None;
                     // Dokument drži pozajmicu lozinke, pa je „curimo“ (nekoliko bajtova po otvaranju zaštićenog fajla).
                     let pw_ref: Option<&'static str> =
                         pw.as_ref().map(|s| &*Box::leak(s.clone().into_boxed_str()));
@@ -141,25 +169,57 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_default();
                         doc = Some(d);
-                        post(move |app| app.on_opened(title, sizes, toc));
+                        post(move |app| {
+                            if serial == app.shared.doc.load(Relaxed) {
+                                app.on_opened(title, sizes, toc)
+                            }
+                        });
                     }
                     Err(PdfiumError::PdfiumLibraryInternalError(
                         PdfiumInternalError::PasswordError,
                     )) => {
                         let retry = pw.is_some();
-                        post(move |app| app.need_password(path, retry));
+                        post(move |app| {
+                            if serial == app.shared.doc.load(Relaxed) {
+                                app.need_password(path, retry)
+                            }
+                        });
                     }
                     Err(e) => {
                         let msg = format!("Ne mogu da otvorim „{}“: {e}", path.display());
-                        post(move |app| app.show_error(msg));
+                        post(move |app| {
+                            if serial == app.shared.doc.load(Relaxed) {
+                                app.show_error(msg)
+                            }
+                        });
                     }
                 },
 
+                Cmd::Thumbnail { page, doc: serial } => {
+                    if serial != shared.doc.load(Relaxed)
+                        || page < shared.thumb_lo.load(Relaxed)
+                        || page >= shared.thumb_end.load(Relaxed)
+                    {
+                        continue;
+                    }
+                    if let Some(d) = &doc {
+                        let Ok(p) = d.pages().get(page as PdfPageIndex) else {
+                            continue;
+                        };
+                        let width = (240. * p.width().value / p.height().value.max(1.))
+                            .clamp(1., 192.) as u32;
+                        drop(p);
+                        if let Some(buf) = render_page(d, page, width, 0) {
+                            post(move |app| app.on_thumbnail(serial, page, buf));
+                        }
+                    }
+                }
                 Cmd::Render {
                     page,
                     px_w,
                     gen,
                     rot,
+                    inverted,
                 } => {
                     let stale = gen != shared.gen.load(Relaxed)
                         || page < shared.lo.load(Relaxed)
@@ -168,7 +228,10 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
                         continue;
                     }
                     if let Some(d) = &doc {
-                        if let Some(buf) = render_page(d, page, px_w, rot) {
+                        if let Some(mut buf) = render_page(d, page, px_w, rot) {
+                            if inverted {
+                                renderer::invert_rgb(buf.make_mut_bytes());
+                            }
                             post(move |app| app.on_rendered(page, px_w, gen, buf));
                         }
                     }
@@ -244,19 +307,41 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
                 }
 
                 Cmd::Search { query, id } => {
-                    let Some(d) = &doc else { continue };
-                    let mut hits: Vec<Hit> = Vec::new();
-                    let opts = PdfSearchOptions::new(); // nije osetljivo na velika/mala slova
-                    for (i, page) in d.pages().iter().enumerate() {
-                        if shared.search.load(Relaxed) != id {
-                            break; // pokrenuta je novija pretraga
-                        }
-                        let Ok(text) = page.text() else { continue };
-                        let Ok(search) = text.search(&query, &opts) else {
-                            continue;
-                        };
+                    pending = Some(SearchJob { query, id, next: 0 });
+                }
+            }
+        }
+    }
+}
+
+struct SearchJob {
+    query: String,
+    id: u64,
+    next: usize,
+}
+
+impl SearchJob {
+    // None znači da je korisnik zatvorio dokument ili promenio upit.
+    fn advance(&mut self, doc: &PdfDocument, current: &AtomicU64) -> Option<(Vec<Hit>, bool)> {
+        let mut hits = Vec::new();
+        let opts = PdfSearchOptions::new();
+        let count = doc.pages().len() as usize;
+        let start = std::time::Instant::now();
+        let end = (self.next + 8).min(count);
+        while self.next < end {
+            if current.load(Relaxed) != self.id {
+                return None;
+            }
+            let i = self.next;
+            self.next += 1;
+            if let Ok(page) = doc.pages().get(i as PdfPageIndex) {
+                if let Ok(text) = page.text() {
+                    if let Ok(search) = text.search(&self.query, &opts) {
                         for segments in search.iter(PdfSearchDirection::SearchForward) {
-                            let rects: Vec<[f32; 4]> = segments
+                            if current.load(Relaxed) != self.id {
+                                return None;
+                            }
+                            let rects: Vec<_> = segments
                                 .iter()
                                 .map(|s| {
                                     let b = s.bounds();
@@ -273,11 +358,66 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
                             }
                         }
                     }
-                    if shared.search.load(Relaxed) == id {
-                        post(move |app| app.on_search_done(id, hits));
-                    }
                 }
             }
+            if !hits.is_empty() || start.elapsed() >= Duration::from_millis(8) {
+                break;
+            }
+        }
+        Some((hits, self.next == count))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires libpdfium.so"]
+    fn pdfium_reading_pipeline() {
+        let engine = Pdfium::new(bind_pdfium().expect("libpdfium.so"));
+        assert!(engine
+            .load_pdf_from_byte_slice(b"broken document", None)
+            .is_err());
+        let doc = engine
+            .load_pdf_from_byte_slice(include_bytes!("../tests/fixtures/reading.pdf"), None)
+            .unwrap();
+        assert_eq!(doc.pages().len(), 2);
+        let page = doc.pages().get(0).unwrap();
+        let text = page.text().unwrap();
+        assert_eq!(text.all().trim(), "Papirus PDF test");
+        let opts = PdfSearchOptions::new();
+        let search = text.search("Papirus", &opts).unwrap();
+        assert_eq!(search.iter(PdfSearchDirection::SearchForward).count(), 1);
+        let current = AtomicU64::new(42);
+        let mut job = SearchJob {
+            query: "Papirus".into(),
+            id: 42,
+            next: 0,
+        };
+        let (first, done) = job.advance(&doc, &current).unwrap();
+        assert!(!done);
+        assert_eq!(first[0].page, 0);
+        let (second, done) = job.advance(&doc, &current).unwrap();
+        assert!(done);
+        assert_eq!(second[0].page, 1);
+        job.next = 0;
+        current.store(43, Relaxed);
+        assert!(job.advance(&doc, &current).is_none());
+        let links = collect_links(&doc, 0);
+        assert_eq!(links.len(), 1);
+        assert_eq!(
+            links[0].target,
+            LinkTarget::Uri("https://github.com/Kosava/Papirus".into())
+        );
+        assert!(collect_links(&doc, 1).is_empty());
+        for (index, rotation, height) in [(0, 0, 100), (0, 1, 400), (1, 0, 400)] {
+            let image = render_page(&doc, index, 200, rotation).unwrap();
+            assert_eq!((image.width(), image.height()), (200, height));
+            assert!(image
+                .as_bytes()
+                .chunks_exact(4)
+                .any(|px| px[0] < 128 && px[3] > 0));
         }
     }
 }

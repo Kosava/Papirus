@@ -3274,6 +3274,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "papirus"
+version = "0.3.0"
+dependencies = [
+ "i-slint-backend-testing",
+ "pdfium-render",
+ "rfd",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4180,6 +4193,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",
@@ -4216,16 +4230,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "spin_on",
-]
-
-[[package]]
-name = "papirus"
-version = "0.1.0"
-dependencies = [
- "pdfium-render",
- "rfd",
- "slint",
- "slint-build",
 ]
 
 [[package]]

@@ -1,3 +1,4 @@
+import { Thumbnails } from "thumbnails.slint";
 // ui/app.slint — Papirus, minimalistički PDF čitač u duhu SumatraPDF-a
 import { LineEdit, ScrollView, ListView, Palette, ComboBox, SpinBox, CheckBox, Button } from "std-widgets.slint";
 
@@ -58,6 +59,19 @@ component Sep inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: root.doc-title == "" ? "Papirus" : root.doc-title + " — Papirus";
+    icon: @image-url("papirus.svg");
+    in property <string> version;
+    in property <[int]> marks;
+    in-out property <bool> restore-tabs;
+    in-out property <bool> auto-reload;
+    in-out property <int> dialog: 0;
+    property <bool> bookmarks: false;
+    property <bool> narrow;
+    property <bool> wide;
+    changed width => {
+        root.narrow = root.width < 900px;
+        root.wide = root.width >= 1160px;
+    }
     preferred-width: 1000px;
     preferred-height: 720px;
     min-width: 640px;
@@ -67,6 +81,10 @@ export component AppWindow inherits Window {
     // ---- stanje koje postavlja Rust ----
     in property <[PageItem]> pages;
     in property <[TocItem]> toc;
+    in property <[image]> thumbnails;
+    in-out property <bool> show-thumbs;
+    in-out property <bool> inverted;
+    callback thumbnail-window(float,float);
     in property <length> content-width;
     in property <length> content-height;
     in property <int> current-page: 0;
@@ -171,7 +189,16 @@ export component AppWindow inherits Window {
 
     fs := FocusScope {
         key-pressed(e) => {
+            if (root.dialog != 0) {
+                if (e.text == Key.Escape) { root.dialog = 0; fs.focus(); }
+                return accept;
+            }
+            if (e.modifiers.control && e.text == "b") { root.command("bookmark"); return accept; }
+            if (e.modifiers.control && e.text == ",") { root.dialog = 1; return accept; }
+            if (e.text == Key.F1) { root.dialog = 2; return accept; }
             if (e.modifiers.control) {
+                if (e.modifiers.shift && (e.text == "T" || e.text == "t")) { root.command("reopen-tab"); return accept; }
+                if (e.text == "i") { root.command("invert"); return accept; }
                 if (e.text == "o") { root.command("open"); return accept; }
                 if (e.text == "f") { search-input.focus(); search-input.select-all(); return accept; }
                 if (e.text == "g") { page-edit.focus(); page-edit.select-all(); return accept; }
@@ -224,6 +251,25 @@ export component AppWindow inherits Window {
             reject
         }
 
+        more := PopupWindow {
+            width: 224px; height: 294px;
+            x: root.width - self.width - 6px; y: 40px;
+            Rectangle {
+                background: Theme.bar; border-color: Theme.line; border-width: 1px; border-radius: 6px;
+                VerticalLayout {
+                    padding: 6px; spacing: 2px;
+                    ToolButton { text: "Podešavanja"; clicked => { more.close(); root.dialog = 1; } }
+                    ToolButton { text: "Obeleži / ukloni stranu"; enabled: root.has-doc; clicked => { more.close(); root.command("bookmark"); } }
+                    ToolButton { text: "Obeleživači"; enabled: root.has-doc; clicked => { more.close(); root.sidebar-visible = true; root.bookmarks = true; } }
+                    ToolButton { text: "Širina strane"; enabled: root.has-doc; clicked => { more.close(); root.command("fit-width"); } }
+                    ToolButton { text: "Cela strana"; enabled: root.has-doc; clicked => { more.close(); root.command("fit-page"); } }
+                    ToolButton { text: "Promeni raspored"; enabled: root.has-doc; clicked => { more.close(); root.command("spread"); } }
+                    ToolButton { text: "Rotiraj"; enabled: root.has-doc; clicked => { more.close(); root.command("rotate-cw"); } }
+                    ToolButton { text: "Štampa"; enabled: root.has-doc; clicked => { more.close(); root.command("print"); } }
+                    ToolButton { text: "O Papirusu"; clicked => { more.close(); root.dialog = 2; } }
+                }
+            }
+        }
         recent-popup := PopupWindow {
             x: 4px;
             y: 40px;
@@ -277,7 +323,7 @@ export component AppWindow inherits Window {
                     ToolButton {
                         text: "☰";
                         active: root.sidebar-visible;
-                        enabled: root.toc.length > 0;
+                        enabled: root.has-doc;
                         clicked => { root.sidebar-visible = !root.sidebar-visible; }
                     }
                     Sep { }
@@ -304,25 +350,25 @@ export component AppWindow inherits Window {
                         min-width: 48px;
                     }
                     ToolButton { text: "+"; enabled: root.has-doc; clicked => { root.command("zoom-in"); } }
-                    ToolButton {
+                    if !root.narrow : ToolButton {
                         text: "Širina";
                         enabled: root.has-doc;
                         active: root.fit-mode == "width";
                         clicked => { root.command("fit-width"); }
                     }
-                    ToolButton {
+                    if !root.narrow : ToolButton {
                         text: "Strana";
                         enabled: root.has-doc;
                         active: root.fit-mode == "page";
                         clicked => { root.command("fit-page"); }
                     }
-                    ToolButton { text: root.spread-text; enabled: root.has-doc; clicked => { root.command("spread"); } }
-                    ToolButton { text: "Štampa"; enabled: root.has-doc; clicked => { root.command("print"); } }
-                    ToolButton { text: "Rotiraj"; enabled: root.has-doc; clicked => { root.command("rotate-cw"); } }
+                    if root.wide : ToolButton { text: root.spread-text; enabled: root.has-doc; clicked => { root.command("spread"); } }
+                    if root.wide : ToolButton { text: "Štampa"; enabled: root.has-doc; clicked => { root.command("print"); } }
+                    if root.wide : ToolButton { text: "Rotiraj"; enabled: root.has-doc; clicked => { root.command("rotate-cw"); } }
                     Sep { }
 
                     search-input := LineEdit {
-                        width: 150px;
+                        width: root.narrow ? 100px : 150px;
                         placeholder-text: "Traži (Ctrl+F)";
                         enabled: root.has-doc;
                         accepted(t) => { root.search-submit(t); }
@@ -338,10 +384,11 @@ export component AppWindow inherits Window {
 
                     Rectangle { horizontal-stretch: 1; }
 
-                    ToolButton {
+                    if !root.narrow : ToolButton {
                         text: Theme.dark ? "Svetla" : "Tamna";
-                        clicked => { root.dark-mode = !root.dark-mode; }
+                        clicked => { root.command("theme"); }
                     }
+                    ToolButton { text: "⋯"; clicked => { more.show(); } }
                 }
 
                 Rectangle {
@@ -409,11 +456,41 @@ export component AppWindow inherits Window {
 
             HorizontalLayout {
                 // ---- sadržaj (TOC) ----
-                if root.sidebar-visible && root.toc.length > 0 : Rectangle {
+                if root.sidebar-visible && root.has-doc : Rectangle {
                     width: 240px;
                     background: Theme.bar;
 
-                    ListView {
+                    HorizontalLayout {
+                        height: 36px; padding: 4px; spacing: 3px;
+                        ToolButton { text: "Strane"; active: !root.bookmarks && root.show-thumbs; clicked => { root.bookmarks = false; root.show-thumbs = true; } }
+                        ToolButton { text: "Sadržaj"; active: !root.bookmarks && !root.show-thumbs; enabled: root.toc.length > 0; clicked => { root.bookmarks = false; root.show-thumbs = false; } }
+                        ToolButton { text: "★"; active: root.bookmarks; clicked => { root.bookmarks = true; } }
+                    }
+                    if root.bookmarks : VerticalLayout {
+                        y: 36px; height: parent.height - 36px; padding: 6px; spacing: 6px;
+                        ToolButton { height: 32px; text: "Dodaj / ukloni  ·  Ctrl+B"; clicked => { root.command("bookmark"); } }
+                        if root.marks.length == 0 : Text { text: "Nema obeleživača"; color: Theme.text; horizontal-alignment: center; }
+                        ListView {
+                            for p in root.marks : ToolButton {
+                                height: 32px;
+                                text: "Strana " + (p + 1);
+                                active: p == root.current-page;
+                                clicked => { root.toc-clicked(p); fs.focus(); }
+                            }
+                        }
+                    }
+                    if !root.bookmarks && root.show-thumbs : Thumbnails {
+                        y: 36px; height: parent.height - 36px;
+                        previews: root.thumbnails;
+                        current: root.current-page;
+                        accent: Theme.accent;
+                        hover: Theme.hover;
+                        ink: Theme.text;
+                        jump(i) => { fs.focus(); root.toc-clicked(i); }
+                        request(offset,size) => { root.thumbnail-window(offset,size); }
+                    }
+                    if !root.bookmarks && !root.show-thumbs : ListView {
+                        y: 36px; height: parent.height - 36px;
                         for item in root.toc : Rectangle {
                             height: 26px;
                             background: toc-ta.has-hover ? Theme.hover : transparent;
@@ -462,7 +539,7 @@ export component AppWindow inherits Window {
                             y: page.y;
                             width: page.w;
                             height: page.h;
-                            background: white;
+                            background: root.inverted ? black : white;
 
                             Image {
                                 width: parent.width;
@@ -487,6 +564,20 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    reader-menu := ContextMenuArea {
+                        width: sv.visible-width;
+                        height: sv.visible-height;
+                        Menu {
+                            MenuItem { title: "Otvori PDF…"; activated => { root.command("open"); } }
+                            MenuItem { title: "Vrati zatvoreni tab"; activated => { root.command("reopen-tab"); } }
+                            MenuSeparator {}
+                            MenuItem { title: "Kopiraj"; enabled: root.has-doc; activated => { root.command("copy"); } }
+                            MenuItem { title: "Izaberi sve"; enabled: root.has-doc; activated => { root.command("select-all"); } }
+                            MenuItem { title: "Uklopi po širini"; enabled: root.has-doc; activated => { root.command("fit-width"); } }
+                            MenuItem { title: "Cela strana"; enabled: root.has-doc; activated => { root.command("fit-page"); } }
+                            MenuItem { title: root.inverted ? "Izvorne boje PDF-a" : "Noćno čitanje"; activated => { root.command("invert"); } }
+                            MenuItem { title: "Štampaj…"; enabled: root.has-doc; activated => { root.command("print"); } }
+                        }
                     view-ta := TouchArea {
                         // iznad ScrollView-a, ali bez skrolbarova
                         width: sv.visible-width;
@@ -496,7 +587,9 @@ export component AppWindow inherits Window {
                             : MouseCursor.default;
 
                         pointer-event(e) => {
-                            if (e.button == PointerEventButton.middle) {
+                            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                                reader-menu.show({x: view-ta.mouse-x, y: view-ta.mouse-y});
+                            } else if (e.button == PointerEventButton.middle) {
                                 if (e.kind == PointerEventKind.down) {
                                     root.auto-x0 = view-ta.mouse-x;
                                     root.auto-y0 = view-ta.mouse-y;
@@ -530,6 +623,7 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    }
                     if !root.has-doc : VerticalLayout {
                         alignment: center;
                         padding-top: 24px;
@@ -631,6 +725,36 @@ export component AppWindow inherits Window {
             }
         }
 
+        if root.dialog != 0 : Rectangle {
+            background: #00000088;
+            TouchArea { clicked => { root.dialog = 0; fs.focus(); } }
+            Rectangle {
+                width: 410px; height: 292px;
+                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                background: Theme.bar; border-radius: 10px;
+                TouchArea {}
+                VerticalLayout {
+                    padding: 20px; spacing: 10px;
+                    if root.dialog == 1 : VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Podešavanja"; color: Theme.text; font-size: 20px; font-weight: 700; }
+                        CheckBox { text: "Obnovi tabove pri pokretanju"; checked <=> root.restore-tabs; toggled => { root.command("settings"); } }
+                        CheckBox { text: "Ponovo učitaj izmenjeni PDF"; checked <=> root.auto-reload; toggled => { root.command("settings"); } }
+                        Button { text: Theme.dark ? "Pređi na svetlu temu" : "Pređi na tamnu temu"; clicked => { root.command("theme"); } }
+                        Button { text: root.inverted ? "Vrati izvorne boje PDF-a" : "Uključi noćno čitanje"; clicked => { root.command("invert"); } }
+                    }
+                    if root.dialog == 2 : VerticalLayout {
+                        spacing: 6px;
+                        Image { source: @image-url("papirus.svg"); height: 68px; image-fit: contain; }
+                        Text { text: "Papirus  " + root.version; horizontal-alignment: center; font-size: 21px; font-weight: 700; color: Theme.text; }
+                        Text { text: "PDF pregledač za Linux"; horizontal-alignment: center; color: Theme.text; }
+                        Text { text: "Kosava  ·  MIT  ·  Rust, Slint i PDFium"; horizontal-alignment: center; color: Theme.text; }
+                        Button { text: "github.com/Kosava/Papirus"; clicked => { root.command("github"); } }
+                    }
+                    Button { text: "Zatvori"; primary: true; clicked => { root.dialog = 0; fs.focus(); } }
+                }
+            }
+        }
         if root.toast != "" : Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height - 56px;

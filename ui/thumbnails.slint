@@ -1,0 +1,46 @@
+import { ListView } from "std-widgets.slint";
+
+export component Thumbnails inherits ListView {
+    in property <[image]> previews;
+    in property <int> current;
+    in property <color> accent;
+    in property <color> hover;
+    in property <color> ink;
+    callback jump(int);
+    callback request(float, float);
+    function refresh() {
+        root.request(-root.content-y / 1px, root.height / 1px);
+    }
+    function reveal() {
+        if (root.current * 164px + root.content-y < 0px || (root.current + 1) * 164px + root.content-y > root.height) {
+            root.content-y = min(0px, max(root.height - root.previews.length * 164px,
+                root.height / 2 - (root.current + 0.5) * 164px));
+        }
+    }
+    changed current => { root.reveal(); }
+    init => { root.reveal(); root.refresh(); }
+    changed content-y => { root.refresh(); }
+    changed height => { root.refresh(); }
+    for preview[i] in root.previews : Rectangle {
+        height: 164px;
+        background: i == root.current ? root.accent.with-alpha(0.18)
+            : touch.has-hover ? root.hover : transparent;
+        Image {
+            x: 8px; y: 7px;
+            width: parent.width - 16px; height: 132px;
+            image-fit: contain;
+            source: preview;
+        }
+        Text {
+            y: 140px; height: 22px;
+            text: i + 1;
+            color: i == root.current ? root.accent : root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.jump(i); }
+        }
+    }
+}

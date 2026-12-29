@@ -25,12 +25,14 @@ mod app;
 mod document;
 mod layout;
 mod navigation;
+mod preferences;
 mod printing;
 mod renderer;
 mod search;
 mod selection;
 mod session;
 mod tabs;
+mod thumbnails;
 use document::worker;
 use layout::*;
 use navigation::open_uri;
@@ -59,6 +61,8 @@ struct Shared {
     sel: AtomicU64, // id trenutne selekcije
     lo: AtomicUsize, // opseg strana koje još vredi renderovati
     hi: AtomicUsize,
+    thumb_lo: AtomicUsize,
+    thumb_end: AtomicUsize,
 }
 
 /// Tačka selekcije: mesto na strani (PDF tačke, y raste na gore) ili početak/kraj dokumenta.
@@ -83,12 +87,17 @@ struct LinkInfo {
 }
 
 enum Cmd {
-    Open(PathBuf, Option<String>),
+    Open(PathBuf, Option<String>, u64),
+    Thumbnail {
+        page: usize,
+        doc: u64,
+    },
     Render {
         page: usize,
         px_w: u32,
         gen: u64,
         rot: u8,
+        inverted: bool,
     },
     Search {
         query: String,
@@ -156,6 +165,7 @@ struct View {
     z: f32, // 1.0 = 100%
     view_w: f32,
     view_h: f32,
+    retained: std::ops::Range<usize>,
     have: Vec<u32>, // širina (px) već renderovane slike, 0 = nema
     req: Vec<u32>,  // širina (px) zatražene slike, 0 = nema zahteva
     current: usize,
@@ -198,6 +208,7 @@ impl View {
             z: 1.0,
             view_w: 800.0,
             view_h: 600.0,
+            retained: 0..0,
             have: vec![],
             req: vec![],
             current: 0,
@@ -243,6 +254,9 @@ impl View {
 }
 
 struct App {
+    prefs: RefCell<preferences::Preferences>,
+    watch: RefCell<preferences::Watch>,
+    reload: std::cell::Cell<Option<(u8, bool, bool)>>,
     ui: slint::Weak<AppWindow>,
     tx: Sender<Cmd>,
     shared: Arc<Shared>,
@@ -250,6 +264,9 @@ struct App {
     toc_model: Rc<VecModel<TocItem>>,
     recent_model: Rc<VecModel<RecentItem>>,
     tab_model: Rc<VecModel<TabItem>>,
+    thumbs: Rc<VecModel<Image>>,
+    thumb_range: RefCell<std::ops::Range<usize>>,
+    closed: RefCell<Vec<PathBuf>>,
     tabs: RefCell<Vec<PathBuf>>,
     active: std::cell::Cell<usize>,
     pending_pw: RefCell<Option<PathBuf>>,
@@ -276,7 +293,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_toc(ModelRc::from(toc_model.clone()));
     ui.set_recent(ModelRc::from(recent_model.clone()));
 
+    let thumbs = Rc::new(VecModel::<Image>::default());
+    ui.set_thumbnails(ModelRc::from(thumbs.clone()));
     let app = Rc::new(App {
+        prefs: RefCell::new(preferences::Preferences::load()),
+        watch: RefCell::default(),
+        reload: std::cell::Cell::new(None),
+        thumbs,
+        thumb_range: RefCell::new(0..0),
+        closed: RefCell::new(vec![]),
         ui: ui.as_weak(),
         tx,
         shared: shared.clone(),
@@ -294,6 +319,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         v: RefCell::new(View::new()),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    app.init_preferences(&ui);
     app.refresh_recent();
 
     {
@@ -301,6 +327,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::spawn(move || worker(rx, shared));
     }
 
+    ui.on_thumbnail_window(|offset, height| post(move |app| app.thumbnails(offset, height)));
+    use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
+    ui.window().on_winit_window_event(|_, event| {
+        if let winit::event::WindowEvent::DroppedFile(path) = event {
+            let path = path.clone();
+            post(move |app| app.drop_pdf(path));
+        }
+        EventResult::Propagate
+    });
     ui.on_command({
         let app = app.clone();
         move |c| app.command(c.as_str())
@@ -384,12 +419,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move || app.remember_current()
     });
 
-    // papirus fajl.pdf
-    for arg in std::env::args().skip(1) {
-        app.open_tab(PathBuf::from(arg));
+    let poll = slint::Timer::default();
+    poll.start(slint::TimerMode::Repeated, Duration::from_secs(1), {
+        let app = app.clone();
+        move || app.check_file()
+    });
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.is_empty() {
+        app.restore_tabs();
+    } else {
+        for arg in args {
+            app.open_tab(PathBuf::from(arg));
+        }
     }
 
     ui.run()?;
+    app.save_preferences();
     app.remember_current();
     Ok(())
 }
+
+#[cfg(test)]
+mod ui_tests;

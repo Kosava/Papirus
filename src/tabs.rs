@@ -25,6 +25,7 @@ impl App {
     /// Otvori fajl u novom tabu (ili pređi na tab ako je već otvoren).
     pub(super) fn open_tab(&self, path: PathBuf) {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
+        self.closed.borrow_mut().retain(|p| p != &path);
         let existing = self.tabs.borrow().iter().position(|p| *p == path);
         match existing {
             Some(i) => self.switch_to(i),
@@ -62,7 +63,8 @@ impl App {
             return;
         }
         self.remember_current();
-        self.tabs.borrow_mut().remove(i);
+        let path = self.tabs.borrow_mut().remove(i);
+        remember_closed(&mut self.closed.borrow_mut(), path);
         let n = self.tabs.borrow().len();
         let active = self.active.get();
         if n == 0 {
@@ -89,6 +91,7 @@ impl App {
         self.v.borrow_mut().reset_document();
         self.model.set_vec(vec![]);
         self.toc_model.set_vec(vec![]);
+        self.reset_thumbnails(0);
         *self.cur_path.borrow_mut() = None;
         ui.set_has_doc(false);
         ui.set_ask_password(false);
@@ -98,4 +101,44 @@ impl App {
         ui.set_page_count(0);
         ui.set_page_text("".into());
     }
+}
+
+fn remember_closed(history: &mut Vec<PathBuf>, path: PathBuf) {
+    history.retain(|p| p != &path);
+    if history.len() >= MAX_RECENT {
+        history.remove(0);
+    }
+    history.push(path);
+}
+
+impl App {
+    pub(super) fn reopen_tab(&self) {
+        let path = self.closed.borrow_mut().pop();
+        if let Some(path) = path {
+            self.open_tab(path);
+        }
+    }
+    pub(super) fn drop_pdf(&self, path: PathBuf) {
+        if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            self.open_tab(path);
+        } else {
+            self.toast("Prevuci PDF dokument");
+        }
+    }
+}
+
+#[test]
+fn closed_tabs_are_unique_and_newest_first() {
+    let mut history = vec![];
+    for i in 0..50 {
+        remember_closed(&mut history, PathBuf::from(i.to_string()));
+    }
+    remember_closed(&mut history, "35".into());
+    assert_eq!(history.len(), MAX_RECENT);
+    assert_eq!(history.pop(), Some("35".into()));
+    assert_eq!(history.pop(), Some("49".into()));
 }

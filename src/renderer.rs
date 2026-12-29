@@ -56,6 +56,15 @@ pub(super) fn render_page(
     ))
 }
 
+// Samo prethodni opseg može sadržati slike i zahteve za renderovanje.
+fn evicted_pages(
+    retained: &mut std::ops::Range<usize>,
+    next: std::ops::Range<usize>,
+) -> impl Iterator<Item = usize> {
+    let previous = std::mem::replace(retained, next.clone());
+    previous.filter(move |page| !next.contains(page))
+}
+
 impl App {
     /// Poziva se na svaki skrol: određuje vidljive strane, traži njihove slike i linkove,
     /// izbacuje slike strana koje su daleko.
@@ -87,15 +96,13 @@ impl App {
         ui.set_page_text((cur + 1).to_string().into());
 
         // izbaci slike van opsega
-        for i in 0..n {
-            if (i < lo || i > hi) && (v.have[i] != 0 || v.req[i] != 0) {
-                v.have[i] = 0;
-                v.req[i] = 0;
-                if let Some(mut it) = self.model.row_data(i) {
-                    it.image = Image::default();
-                    it.loaded = false;
-                    self.model.set_row_data(i, it);
-                }
+        for i in evicted_pages(&mut v.retained, lo..hi + 1) {
+            v.have[i] = 0;
+            v.req[i] = 0;
+            if let Some(mut it) = self.model.row_data(i) {
+                it.image = Image::default();
+                it.loaded = false;
+                self.model.set_row_data(i, it);
             }
         }
 
@@ -120,6 +127,7 @@ impl App {
                 px_w: px,
                 gen,
                 rot: v.rot,
+                inverted: ui.get_inverted(),
             });
         }
     }
@@ -196,4 +204,38 @@ mod tests {
         );
         assert_eq!(rotate_rgba(&rot, w, h, 3), (data, 3, 2));
     }
+}
+
+#[test]
+fn scroll_evicts_only_pages_leaving_window() {
+    let mut range = 0..0;
+    for (next, expected) in [
+        (2..7, vec![]),
+        (3..8, vec![2]),
+        (1..6, vec![6, 7]),
+        (9000..9005, vec![1, 2, 3, 4, 5]),
+        (9000..9005, vec![]),
+    ] {
+        assert_eq!(
+            evicted_pages(&mut range, next.clone()).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(range, next);
+    }
+}
+
+pub(super) fn invert_rgb(bytes: &mut [u8]) {
+    for pixel in bytes.chunks_exact_mut(4) {
+        for c in &mut pixel[..3] {
+            *c = 255 - *c;
+        }
+    }
+}
+#[test]
+fn night_reading_preserves_alpha() {
+    let mut data = [0, 255, 32, 128];
+    invert_rgb(&mut data);
+    assert_eq!(data, [255, 0, 223, 128]);
+    invert_rgb(&mut data);
+    assert_eq!(data, [0, 255, 32, 128]);
 }

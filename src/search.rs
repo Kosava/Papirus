@@ -27,26 +27,24 @@ impl App {
             v.query = q.clone();
             v.search_done = false;
         }
-        self.apply_hits(vec![]); // ukloni stara isticanja
+        self.reset_hits(); // ukloni stara isticanja
         ui.set_search_info("Tražim…".into());
         let _ = self.tx.send(Cmd::Search { query: q, id });
     }
 
-    pub(super) fn on_search_done(&self, id: u64, hits: Vec<Hit>) {
+    pub(super) fn on_search_batch(&self, id: u64, hits: Vec<Hit>, done: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         if id != self.shared.search.load(Relaxed) {
             return;
         }
-        let empty = hits.is_empty();
-        {
-            let mut v = self.v.borrow_mut();
-            v.search_done = true;
-            v.hit_cur = 0;
-        }
-        self.apply_hits(hits);
-        if empty {
-            ui.set_search_info("Nema".into());
-        } else {
+        let mut v = self.v.borrow_mut();
+        let first = v.hits.is_empty() && !hits.is_empty();
+        let affected = v.append_hits(hits);
+        v.search_done = done;
+        ui.set_search_info(v.search_label());
+        drop(v);
+        self.update_rows(&affected);
+        if first {
             self.show_hit();
         }
     }
@@ -58,27 +56,18 @@ impl App {
             v.query.clear();
             v.search_done = false;
         }
-        self.apply_hits(vec![]);
+        self.reset_hits();
         if let Some(ui) = self.ui.upgrade() {
             ui.set_search_info("".into());
         }
     }
 
-    /// Zameni skup pogodaka i osveži isticanje na pogođenim stranama.
-    pub(super) fn apply_hits(&self, hits: Vec<Hit>) {
-        let mut affected: Vec<usize> = Vec::new();
-        {
-            let mut v = self.v.borrow_mut();
-            affected.extend(v.hits_by_page.keys().copied());
-            let mut by_page: HashMap<usize, Vec<usize>> = HashMap::new();
-            for (i, h) in hits.iter().enumerate() {
-                by_page.entry(h.page).or_default().push(i);
-            }
-            affected.extend(by_page.keys().copied());
-            v.hits = hits;
-            v.hits_by_page = by_page;
-            v.hit_cur = 0;
-        }
+    fn reset_hits(&self) {
+        let mut v = self.v.borrow_mut();
+        let affected: Vec<_> = v.hits_by_page.drain().map(|(p, _)| p).collect();
+        v.hits.clear();
+        v.hit_cur = 0;
+        drop(v);
         self.update_rows(&affected);
     }
 
@@ -125,7 +114,7 @@ impl App {
                 .min(to_disp(v.rot, rw, rh, r[2], r[3]).1);
             let s = v.scale();
             let y = v.tops[h.page] + top_v * s;
-            ui.set_search_info(format!("{}/{}", v.hit_cur + 1, v.hits.len()).into());
+            ui.set_search_info(v.search_label());
             ui.set_scroll_y(-clamp_top(y - v.view_h * 0.35, v.content_h, v.view_h));
         }
         let page = self.v.borrow().hits[self.v.borrow().hit_cur].page;
@@ -145,4 +134,49 @@ pub(super) fn hit_rects(v: &View, page: usize) -> ModelRc<HRect> {
         }
     }
     ModelRc::from(Rc::new(VecModel::from(out)))
+}
+
+impl View {
+    fn append_hits(&mut self, hits: Vec<Hit>) -> Vec<usize> {
+        let mut affected = Vec::new();
+        for hit in hits {
+            if affected.last() != Some(&hit.page) {
+                affected.push(hit.page);
+            }
+            self.hits_by_page
+                .entry(hit.page)
+                .or_default()
+                .push(self.hits.len());
+            self.hits.push(hit);
+        }
+        affected
+    }
+    fn search_label(&self) -> SharedString {
+        if self.hits.is_empty() {
+            return if self.search_done {
+                "Nema"
+            } else {
+                "Tražim…"
+            }
+            .into();
+        }
+        let suffix = if self.search_done { "" } else { "…" };
+        format!("{}/{}{suffix}", self.hit_cur + 1, self.hits.len()).into()
+    }
+}
+
+#[test]
+fn later_hits_keep_selected_result() {
+    let mut v = View::new();
+    let hit = |page| Hit {
+        page,
+        rects: vec![],
+    };
+    assert_eq!(v.append_hits(vec![hit(1), hit(1)]), vec![1]);
+    v.hit_cur = 1;
+    assert_eq!(v.append_hits(vec![hit(3)]), vec![3]);
+    assert_eq!(v.hits_by_page[&3], vec![2]);
+    assert_eq!(v.search_label().as_str(), "2/3…");
+    v.search_done = true;
+    assert_eq!(v.search_label().as_str(), "2/3");
 }

@@ -6,6 +6,8 @@ Papirus je inspirisan SumatraPDF-om. Napisan je u Rustu, koristi [Slint](https:/
 
 ## Čitanje i rad sa dokumentima
 
+Pretraga prikazuje pogotke dok obrađuje ostatak dokumenta. Oznaka `2/5…` znači da je izabran drugi od pet do sada pronađenih rezultata. Kada pretraga završi, tri tačke nestaju.
+
 - **Prikaz** — neprekidno skrolovanje, dve strane uporedo ili knjiga sa izdvojenom naslovnicom. Zum od 10% do 400%, uklapanje po širini ili celoj strani i rotacija u oba smera.
 - **Navigacija** — sadržaj dokumenta, interni i spoljašnji linkovi, istorija skokova i pretraga sa istaknutim rezultatima.
 - **Tekst** — dvoklik bira reč, prevlačenje bira tekst preko više strana. Pretraga i kopiranje zahtevaju tekstualni sloj u PDF-u.
@@ -13,6 +15,14 @@ Papirus je inspirisan SumatraPDF-om. Napisan je u Rustu, koristi [Slint](https:/
 - **Dokumenti** — otvaranje uz lozinku i štampa preko CUPS-a sa izborom strana, broja kopija i obostranog štampanja.
 
 Papirus pamti putanje, položaj i zum za najviše 30 dokumenata u `$XDG_CONFIG_HOME/papirus/recent.tsv` (obično `~/.config/papirus/recent.tsv`). Za brisanje istorije zatvori Papirus i ukloni taj fajl. Rotacija važi samo tokom pregleda.
+
+### Novosti u 0.3.0
+
+- **Strane i sadržaj** — otvori bočni panel preko ☰ ili F12. Klik na minijaturu vodi na stranu. Minijature prikazuju izvorni dokument i učitavaju se oko vidljivog dela liste.
+- **Desni klik** na dokument otvara meni za kopiranje, izbor teksta, zum, štampu i noćno čitanje.
+- **Noćno čitanje** invertuje boje PDF-a, uključujući fotografije. Tema interfejsa, sam fajl i štampa ostaju nepromenjeni.
+- **Zatvoreni tabovi** — Ctrl+Shift+T vraća poslednji zatvoreni dokument. Istorija obuhvata do 30 različitih putanja u tekućoj sesiji.
+- **Prevlačenje fajla** — na X11 prevuci lokalni PDF u prozor. Na nativnom Waylandu koristi Ctrl+O. Ako imaš XWayland, X11 režim možeš probati komandom `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET papirus`.
 
 ## Pokretanje iz izvornog koda
 
@@ -56,6 +66,11 @@ Paket uključuje PDFium. Trenutni PKGBUILD preskače proveru kontrolne sume te a
 | Esc | Ukloni selekciju i pretragu |
 | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PgDn / PgUp | Sledeći / prethodni tab |
 | Ctrl+W | Zatvori tab |
+| Ctrl+Shift+T | Vrati zatvoreni tab |
+| Ctrl+B | Dodaj ili ukloni obeleživač |
+| Ctrl+, | Podešavanja |
+| F1 | O Papirusu |
+| Ctrl+I | Uključi ili isključi noćno čitanje |
 | D | Raspored: 1 strana → 2 strane → knjiga |
 | Ctrl+P | Štampa (potreban `cups`, komanda `lp`) |
 | R / Shift+R | Rotiraj udesno / ulevo (ne pamti se pri zatvaranju) |
@@ -67,7 +82,7 @@ Paket uključuje PDFium. Trenutni PKGBUILD preskače proveru kontrolne sume te a
 | ← / → ili p / n | Prethodna / sledeća strana |
 | Home / End | Prva / poslednja strana |
 | F11 | Ceo ekran |
-| F12 | Sakrij / prikaži sadržaj |
+| F12 | Sakrij / prikaži bočni panel |
 
 ## Razvoj i testiranje
 
@@ -82,14 +97,27 @@ Jedinični testovi rade bez grafičke sesije, instaliranog PDFium-a i štampača
 | Deo programa | Fajlovi |
 |---|---|
 | Pokretanje, stanje i komande | `src/main.rs`, `src/app.rs` |
-| Pozadinska obrada PDF-a i slike strana | `src/document.rs`, `src/renderer.rs` |
+| Pozadinska obrada PDF-a i slike strana | `src/document.rs`, `src/renderer.rs`, `src/thumbnails.rs` |
 | Raspored, zum i kretanje | `src/layout.rs`, `src/navigation.rs` |
 | Tekst i pretraga | `src/selection.rs`, `src/search.rs` |
-| Tabovi, istorija dokumenata i štampa | `src/tabs.rs`, `src/session.rs`, `src/printing.rs` |
-| Interfejs | `ui/app.slint` |
+| Tabovi, istorija dokumenata i štampa | `src/tabs.rs`, `src/session.rs`, `src/preferences.rs`, `src/printing.rs` |
+| Interfejs | `ui/app.slint`, `ui/thumbnails.slint` |
 
 Pogledaj [plan razvoja](TODO.md) ili [prijavi problem](https://github.com/Kosava/Papirus/issues). Navedi distribuciju, verziju programa, korake za reprodukciju i očekivani rezultat. Primer PDF-a priloži samo ako ga smeš javno podeliti.
 
 ## Licenca
 
 Izvorni kod Papirusa je pod [MIT licencom](LICENSE). PDFium i druge zavisnosti imaju sopstvene licence.
+
+## Lokalni test paket za Arch i CachyOS
+
+Pokreni `bash packaging/build-test.sh` za pripremu razvojnog paketa za x86_64. Ako već imaš paket u korenu projekta, pokreni `bash probaj.sh` za pregled testnog PDF-a bez instalacije ili `bash probaj.sh /putanja/do/dokumenta.pdf` za svoj dokument.
+
+Za instalaciju razvojnog paketa koristi `sudo pacman -U ./papirus-0.3.0-1-x86_64.pkg.tar.zst`. Pri prvom pokretanju iz terminala pokretač koristi sistemski PDFium ako postoji u `/usr/lib`. U suprotnom preuzima izdanje 8044 sa GitHuba, proverava SHA-256 iz metapodataka izdanja i čuva biblioteku u korisničkom kešu. Za to su potrebni Python 3 i internet.
+
+Za integracioni test sa stvarnim PDF-om pokreni iz korena projekta:
+
+```sh
+python3 packaging/pdfium.py "$PWD/target/pdfium"
+LD_LIBRARY_PATH="$PWD/target/pdfium" cargo test --locked pdfium_reading_pipeline -- --ignored
+```
