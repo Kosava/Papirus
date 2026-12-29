@@ -1,0 +1,6 @@
+/target/
+/pkg/
+/src/**/*.so
+/*.pkg.tar.*
+/*.tgz
+/libpdfium.so
