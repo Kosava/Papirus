@@ -20,6 +20,9 @@ impl App {
             })
             .collect();
         self.tab_model.set_vec(items);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_active_tab(active as i32);
+        }
     }
 
     /// Otvori fajl u novom tabu (ili pređi na tab ako je već otvoren).
@@ -97,6 +100,7 @@ impl App {
         ui.set_ask_password(false);
         ui.set_doc_title("".into());
         ui.set_status_text("".into());
+        self.clear_results();
         ui.set_search_info("".into());
         ui.set_page_count(0);
         ui.set_page_text("".into());
@@ -141,4 +145,42 @@ fn closed_tabs_are_unique_and_newest_first() {
     assert_eq!(history.len(), MAX_RECENT);
     assert_eq!(history.pop(), Some("35".into()));
     assert_eq!(history.pop(), Some("49".into()));
+}
+
+fn reorder<T>(tabs: &mut Vec<T>, active: usize, from: usize, to: usize) -> usize {
+    if from >= tabs.len() || to >= tabs.len() || from == to {
+        return active;
+    }
+    let item = tabs.remove(from);
+    tabs.insert(to, item);
+    if active == from {
+        to
+    } else if from < active && active <= to {
+        active - 1
+    } else if to <= active && active < from {
+        active + 1
+    } else {
+        active
+    }
+}
+impl App {
+    pub(super) fn move_tab(&self, from: usize, to: usize) {
+        let active = reorder(&mut self.tabs.borrow_mut(), self.active.get(), from, to);
+        self.active.set(active);
+        self.sync_tabs();
+    }
+}
+
+#[test]
+fn reorder_keeps_original_active_document() {
+    for active in 0..5 {
+        for from in 0..5 {
+            for to in 0..5 {
+                let mut tabs = vec![0, 1, 2, 3, 4];
+                let index = reorder(&mut tabs, active, from, to);
+                assert_eq!(tabs[to], from);
+                assert_eq!(tabs[index], active);
+            }
+        }
+    }
 }

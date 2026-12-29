@@ -7,6 +7,7 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         self.remember_current();
+        self.end_show();
         self.reload.set(None);
         *self.watch.borrow_mut() = preferences::Watch::new(&path);
         *self.restore.borrow_mut() = self.saved.borrow().iter().find(|s| s.path == path).cloned();
@@ -25,6 +26,7 @@ impl App {
         ui.set_drag_active(false);
         ui.set_cursor_kind(0);
         ui.set_ask_password(false);
+        self.clear_results();
         ui.set_search_info("".into());
         ui.set_status_text("Otvaram…".into());
         let _ = self.tx.send(Cmd::Open(path, None, doc));
@@ -139,6 +141,10 @@ impl App {
                     self.open_tab(path);
                 }
             }
+            "presentation" | "slide-next" | "slide-prev" | "slide-first" | "slide-last" => {
+                self.present(cmd)
+            }
+            "slide-close" => self.end_show(),
             "settings" => self.save_preferences(),
             "theme" => self.toggle_theme(),
             "bookmark" => self.bookmark(),

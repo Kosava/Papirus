@@ -1,6 +1,6 @@
 # Local testing package. Stage the compiled executable next to this recipe.
 pkgname=papirus
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 arch=('x86_64')
 pkgdesc='Papirus PDF viewer (test build, downloads PDFium on first use)'

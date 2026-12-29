@@ -1,7 +1,7 @@
 # Maintainer: Kosava <10569739+Kosava@users.noreply.github.com>
 
 pkgname=papirus
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Brzi i lagani PDF pregledač napravljen sa Rust-om i Slint UI"
 arch=('x86_64')

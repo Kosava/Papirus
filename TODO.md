@@ -14,6 +14,8 @@ Prvi cilj je pouzdano čitanje velikih dokumenata. Prioritet imaju greške koje 
 
 ## Performanse
 
+- [x] Dodati ponovljivo merenje do prve renderovane slike, pretrage i memorije na generisanim PDF-ovima.
+
 - [ ] Izmeriti vreme do prve vidljive strane, vršnu memoriju i odziv tokom pretrage na tekstualnom PDF-u i skeniranoj knjizi. Zabeležiti hardver i verzije.
 - [x] Pretraživati u grupama strana tako da renderovanje vidljivih strana ima prednost. Prikazati prve rezultate pre kraja pretrage.
 - [x] Pri skrolovanju oslobađati slike iz prethodnog aktivnog opsega bez prolaska kroz sve strane.
@@ -21,7 +23,9 @@ Prvi cilj je pouzdano čitanje velikih dokumenata. Prioritet imaju greške koje 
 
 ## Interfejs i čitanje
 
-- [ ] Izdvojiti alatnu traku, tabove, bočni panel, dijaloge i temu u Slint komponente.
+- [x] Izdvojiti tabove, temu, rezultate i prezentaciju u Slint komponente.
+- [ ] Izdvojiti alatnu traku, ostatak bočnog panela i dijaloge.
+- [x] Dodati grupisane rezultate, premeštanje tabova, pamćenje dimenzija prozora i režim prezentacije.
 - [x] Dodati minijature strana.
 - [x] Dodati korisničke obeleživače.
 - [x] Dodati kontekstni meni i podršku za prevlačenje PDF-a na X11.

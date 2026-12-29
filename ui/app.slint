@@ -1,3 +1,7 @@
+import { Tabs, TabItem } from "tabs.slint";
+import { Results, SearchRow } from "results.slint";
+import { Presentation } from "presentation.slint";
+import { Theme } from "theme.slint";
 import { Thumbnails } from "thumbnails.slint";
 // ui/app.slint — Papirus, minimalistički PDF čitač u duhu SumatraPDF-a
 import { LineEdit, ScrollView, ListView, Palette, ComboBox, SpinBox, CheckBox, Button } from "std-widgets.slint";
@@ -6,21 +10,6 @@ export struct HRect { x: length, y: length, w: length, h: length, current: bool 
 export struct PageItem { x: length, y: length, w: length, h: length, image: image, loaded: bool, hits: [HRect], sel: [HRect] }
 export struct TocItem { title: string, page: int, depth: int }
 export struct RecentItem { name: string, dir: string }
-export struct TabItem { title: string, active: bool }
-
-global Theme {
-    in-out property <bool> dark: false;
-
-    out property <color> desk: dark ? #262626 : #a6a6a6;
-    out property <color> bar: dark ? #2e2e2e : #f2f2f2;
-    out property <color> line: dark ? #444444 : #cfcfcf;
-    out property <color> text: dark ? #e6e6e6 : #1a1a1a;
-    out property <color> muted: dark ? #7a7a7a : #9a9a9a;
-    out property <color> hover: dark ? #404040 : #dcdcdc;
-    out property <color> pressed: dark ? #4d4d4d : #c8c8c8;
-    out property <color> accent: dark ? #4a9eff : #0066cc;
-}
-
 component ToolButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
@@ -99,6 +88,7 @@ export component AppWindow inherits Window {
     in property <bool> chrome-visible: true;
     in property <[RecentItem]> recent;
     in property <[TabItem]> tabs;
+    in property <int> active-tab;
     in property <string> spread-text: "1 str";
     in-out property <bool> print-open: false;
     in property <string> print-status: "";
@@ -124,6 +114,14 @@ export component AppWindow inherits Window {
     callback scrolled();
     callback recent-clicked(int);
     callback tab-clicked(int);
+    callback tab-moved(int,int);
+    callback result-clicked(int);
+    in property <[SearchRow]> results;
+    in property <int> hit-page: -1;
+    in-out property <bool> show-results;
+    in property <bool> presenting;
+    in property <image> slide-image;
+    in property <int> slide-number;
     callback print-submit(string, string, int, bool, bool);
     callback print-cancel();
     callback tab-closed(int);
@@ -189,12 +187,21 @@ export component AppWindow inherits Window {
 
     fs := FocusScope {
         key-pressed(e) => {
+            if (root.presenting) {
+                if (e.text == Key.Escape || e.text == Key.F5) { root.command("slide-close"); }
+                else if (e.text == Key.Home) { root.command("slide-first"); }
+                else if (e.text == Key.End) { root.command("slide-last"); }
+                else if (e.text == Key.PageUp || e.text == Key.LeftArrow || e.text == Key.UpArrow) { root.command("slide-prev"); }
+                else if (e.text == " " || e.text == Key.PageDown || e.text == Key.RightArrow || e.text == Key.DownArrow) { root.command("slide-next"); }
+                return accept;
+            }
             if (root.dialog != 0) {
                 if (e.text == Key.Escape) { root.dialog = 0; fs.focus(); }
                 return accept;
             }
             if (e.modifiers.control && e.text == "b") { root.command("bookmark"); return accept; }
             if (e.modifiers.control && e.text == ",") { root.dialog = 1; return accept; }
+            if (e.text == Key.F5 && !root.print-open && !root.ask-password) { fs.focus(); root.command("presentation"); return accept; }
             if (e.text == Key.F1) { root.dialog = 2; return accept; }
             if (e.modifiers.control) {
                 if (e.modifiers.shift && (e.text == "T" || e.text == "t")) { root.command("reopen-tab"); return accept; }
@@ -252,7 +259,7 @@ export component AppWindow inherits Window {
         }
 
         more := PopupWindow {
-            width: 224px; height: 294px;
+            width: 224px; height: 314px;
             x: root.width - self.width - 6px; y: 40px;
             Rectangle {
                 background: Theme.bar; border-color: Theme.line; border-width: 1px; border-radius: 6px;
@@ -260,12 +267,13 @@ export component AppWindow inherits Window {
                     padding: 6px; spacing: 2px;
                     ToolButton { text: "Podešavanja"; clicked => { more.close(); root.dialog = 1; } }
                     ToolButton { text: "Obeleži / ukloni stranu"; enabled: root.has-doc; clicked => { more.close(); root.command("bookmark"); } }
-                    ToolButton { text: "Obeleživači"; enabled: root.has-doc; clicked => { more.close(); root.sidebar-visible = true; root.bookmarks = true; } }
+                    ToolButton { text: "Obeleživači"; enabled: root.has-doc; clicked => { more.close(); root.sidebar-visible = true; root.show-results = false; root.bookmarks = true; } }
                     ToolButton { text: "Širina strane"; enabled: root.has-doc; clicked => { more.close(); root.command("fit-width"); } }
                     ToolButton { text: "Cela strana"; enabled: root.has-doc; clicked => { more.close(); root.command("fit-page"); } }
                     ToolButton { text: "Promeni raspored"; enabled: root.has-doc; clicked => { more.close(); root.command("spread"); } }
                     ToolButton { text: "Rotiraj"; enabled: root.has-doc; clicked => { more.close(); root.command("rotate-cw"); } }
                     ToolButton { text: "Štampa"; enabled: root.has-doc; clicked => { more.close(); root.command("print"); } }
+                    ToolButton { text: "Prezentacija  ·  F5"; enabled: root.has-doc; clicked => { more.close(); fs.focus(); root.command("presentation"); } }
                     ToolButton { text: "O Papirusu"; clicked => { more.close(); root.dialog = 2; } }
                 }
             }
@@ -398,60 +406,11 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // ---- tabovi ----
-            if root.tabs.length > 1 : Rectangle {
-                height: 30px;
-                background: Theme.bar;
-
-                HorizontalLayout {
-                    padding-left: 4px;
-                    spacing: 2px;
-                    for t[i] in root.tabs : Rectangle {
-                        preferred-width: 180px;
-                        min-width: 70px;
-                        horizontal-stretch: 0;
-                        background: t.active ? Theme.desk : (tab-ta.has-hover ? Theme.hover : transparent);
-                        border-radius: 4px;
-
-                        Text {
-                            x: 10px;
-                            width: parent.width - 36px;
-                            height: parent.height;
-                            text: t.title;
-                            overflow: elide;
-                            vertical-alignment: center;
-                            color: t.active ? white : Theme.text;
-                        }
-                        tab-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.tab-clicked(i); }
-                            pointer-event(e) => {
-                                if (e.button == PointerEventButton.middle && e.kind == PointerEventKind.up) {
-                                    root.tab-closed(i);
-                                }
-                            }
-                        }
-                        Rectangle {
-                            x: parent.width - 24px;
-                            y: (parent.height - 18px) / 2;
-                            width: 18px;
-                            height: 18px;
-                            border-radius: 9px;
-                            background: close-ta.has-hover ? Theme.pressed : transparent;
-                            Text { text: "×"; color: t.active ? white : Theme.text; horizontal-alignment: center; vertical-alignment: center; }
-                            close-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.tab-closed(i); }
-                            }
-                        }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                Rectangle {
-                    y: parent.height - 1px;
-                    height: 1px;
-                    background: Theme.line;
-                }
+            if root.tabs.length > 1 && root.chrome-visible : Tabs {
+                tabs: root.tabs; active: root.active-tab;
+                selected(i) => { root.tab-clicked(i); }
+                closed(i) => { root.tab-closed(i); }
+                moved(i,j) => { root.tab-moved(i,j); }
             }
 
             HorizontalLayout {
@@ -461,12 +420,19 @@ export component AppWindow inherits Window {
                     background: Theme.bar;
 
                     HorizontalLayout {
-                        height: 36px; padding: 4px; spacing: 3px;
-                        ToolButton { text: "Strane"; active: !root.bookmarks && root.show-thumbs; clicked => { root.bookmarks = false; root.show-thumbs = true; } }
-                        ToolButton { text: "Sadržaj"; active: !root.bookmarks && !root.show-thumbs; enabled: root.toc.length > 0; clicked => { root.bookmarks = false; root.show-thumbs = false; } }
-                        ToolButton { text: "★"; active: root.bookmarks; clicked => { root.bookmarks = true; } }
+                        y: 0px; height: 36px; padding: 4px; spacing: 3px;
+                        ToolButton { text: "Strane"; active: !root.show-results && !root.bookmarks && root.show-thumbs; clicked => { root.show-results = false; root.bookmarks = false; root.show-thumbs = true; } }
+                        ToolButton { text: "Sadržaj"; active: !root.show-results && !root.bookmarks && !root.show-thumbs; enabled: root.toc.length > 0; clicked => { root.show-results = false; root.bookmarks = false; root.show-thumbs = false; } }
+                        ToolButton { text: "★"; active: !root.show-results && root.bookmarks; clicked => { root.show-results = false; root.bookmarks = true; } }
+                        ToolButton { text: "Nađi"; active: root.show-results; clicked => { root.show-results = true; search-input.focus(); } }
                     }
-                    if root.bookmarks : VerticalLayout {
+                    if root.show-results : Results {
+                        y: 36px; height: parent.height - 36px;
+                        results: root.results; current: root.hit-page;
+                        status: root.search-info == "" ? "Ctrl+F" : root.search-info;
+                        jump(i) => { fs.focus(); root.result-clicked(i); }
+                    }
+                    if !root.show-results && root.bookmarks : VerticalLayout {
                         y: 36px; height: parent.height - 36px; padding: 6px; spacing: 6px;
                         ToolButton { height: 32px; text: "Dodaj / ukloni  ·  Ctrl+B"; clicked => { root.command("bookmark"); } }
                         if root.marks.length == 0 : Text { text: "Nema obeleživača"; color: Theme.text; horizontal-alignment: center; }
@@ -479,7 +445,7 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    if !root.bookmarks && root.show-thumbs : Thumbnails {
+                    if !root.show-results && !root.bookmarks && root.show-thumbs : Thumbnails {
                         y: 36px; height: parent.height - 36px;
                         previews: root.thumbnails;
                         current: root.current-page;
@@ -489,7 +455,7 @@ export component AppWindow inherits Window {
                         jump(i) => { fs.focus(); root.toc-clicked(i); }
                         request(offset,size) => { root.thumbnail-window(offset,size); }
                     }
-                    if !root.bookmarks && !root.show-thumbs : ListView {
+                    if !root.show-results && !root.bookmarks && !root.show-thumbs : ListView {
                         y: 36px; height: parent.height - 36px;
                         for item in root.toc : Rectangle {
                             height: 26px;
@@ -725,6 +691,10 @@ export component AppWindow inherits Window {
             }
         }
 
+        if root.presenting : Presentation {
+            slide: root.slide-image; page: root.slide-number; count: root.page-count;
+            action(cmd) => { root.command(cmd); }
+        }
         if root.dialog != 0 : Rectangle {
             background: #00000088;
             TouchArea { clicked => { root.dialog = 0; fs.focus(); } }

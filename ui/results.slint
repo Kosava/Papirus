@@ -1,0 +1,31 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export struct SearchRow { page: int, first: int, count: int }
+
+export component Results inherits Rectangle {
+    in property <[SearchRow]> results;
+    in property <int> current;
+    in property <string> status;
+    callback jump(int);
+    VerticalLayout {
+        padding: 5px; spacing: 4px;
+        Text {
+            height: 30px; text: "Rezultati   ·   " + root.status;
+            vertical-alignment: center; color: Theme.text; font-weight: 600;
+        }
+        ListView {
+            for item in root.results : Rectangle {
+                height: 38px;
+                border-radius: 4px;
+                background: root.current == item.page ? Theme.accent.with-alpha(0.18) : row.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 10px;
+                    Text { text: "Strana " + (item.page + 1); vertical-alignment: center; color: Theme.text; }
+                    Text { text: "× " + item.count; horizontal-alignment: right; vertical-alignment: center; color: Theme.accent; }
+                }
+                row := TouchArea { mouse-cursor: pointer; clicked => { root.jump(item.first); } }
+            }
+        }
+    }
+}

@@ -94,3 +94,87 @@ fn compact_toolbar_and_dialogs() {
     assert!(settings.as_bytes() != base.as_bytes());
     ui.hide().unwrap();
 }
+
+#[test]
+fn drag_tab_open_result_and_control_slides() {
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        renderer_name: Some("software".into()),
+        ..Default::default()
+    })))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.set_has_doc(true);
+    ui.set_tabs(ModelRc::from(Rc::new(VecModel::from(
+        (0..3)
+            .map(|i| TabItem {
+                title: format!("Dokument {}", i + 1).into(),
+                active: i == 0,
+            })
+            .collect::<Vec<_>>(),
+    ))));
+    ui.set_results(ModelRc::from(Rc::new(VecModel::from(vec![SearchRow {
+        page: 7,
+        first: 3,
+        count: 2,
+    }]))));
+    ui.set_sidebar_visible(true);
+    ui.set_show_results(true);
+    ui.set_search_info("4/5".into());
+    let moved = Rc::new(std::cell::Cell::new(None));
+    let track = moved.clone();
+    ui.on_tab_moved(move |a, b| track.set(Some((a, b))));
+    let hit = Rc::new(std::cell::Cell::new(None));
+    let track = hit.clone();
+    ui.on_result_clicked(move |i| track.set(Some(i)));
+    let commands = Rc::new(RefCell::new(vec![]));
+    let capture = commands.clone();
+    ui.on_command(move |s| capture.borrow_mut().push(s.to_string()));
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(1000, 600));
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    let drag = |x, y, end| {
+        let button = slint::platform::PointerEventButton::Left;
+        let position = slint::LogicalPosition::new(x, y);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        let position = slint::LogicalPosition::new(end, y);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    drag(50., 54., 423.);
+    assert_eq!(moved.get(), Some((0, 2)));
+    drag(80., 158., 80.);
+    assert_eq!(hit.get(), Some(3));
+    drag(28., 88., 28.);
+    assert!(!ui.get_show_results());
+    assert!(ui.get_show_thumbs());
+    let press = |key: Key| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    };
+    press(Key::F5);
+    ui.set_presenting(true);
+    let mut white = SharedPixelBuffer::<Rgba8Pixel>::new(100, 100);
+    white.make_mut_bytes().fill(255);
+    ui.set_slide_image(Image::from_rgba8(white));
+    let snapshot = ui.window().take_snapshot().unwrap();
+    assert_eq!(snapshot.as_slice()[0].r, 0);
+    assert_eq!(snapshot.as_slice()[300 * 1000 + 500].r, 255);
+    drag(810., 300., 810.);
+    press(Key::RightArrow);
+    press(Key::Escape);
+    assert_eq!(
+        *commands.borrow(),
+        ["presentation", "slide-next", "slide-next", "slide-close"]
+    );
+    ui.hide().unwrap();
+}

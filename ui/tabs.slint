@@ -1,0 +1,90 @@
+import { Theme } from "theme.slint";
+
+export struct TabItem { title: string, active: bool }
+
+export component Tabs inherits Rectangle {
+    in property <[TabItem]> tabs;
+    in property <int> active;
+    function reveal() {
+        let left = root.active * root.cell + strip.content-x;
+        if (left < 0px) { strip.content-x = -root.active * root.cell; }
+        else if (left + root.cell + 4px > root.width) {
+            strip.content-x = min(0px,root.width - 4px - (root.active + 1) * root.cell);
+        }
+        strip.content-x = clamp(strip.content-x, strip.width - strip.content-width, 0px);
+    }
+    changed active => { root.reveal(); }
+    changed cell => { root.reveal(); }
+    changed width => { root.reveal(); }
+    callback selected(int);
+    callback closed(int);
+    callback moved(int,int);
+    private property <int> target: -1;
+    private property <length> cell: clamp((self.width - 4px) / max(1,root.tabs.length), 88px, 182px);
+    height: 30px;
+    background: Theme.bar;
+    clip: true;
+    strip := Flickable {
+        interactive: false;
+        content-width: max(self.width, root.cell * root.tabs.length + 4px);
+        content-height: self.height;
+        for t[i] in root.tabs : Rectangle {
+            x: 4px + i * root.cell;
+            width: root.cell - 2px;
+            height: 29px;
+            background: t.active ? Theme.desk : (tab-ta.has-hover ? Theme.hover : transparent);
+            border-radius: 4px;
+            border-color: Theme.accent;
+            border-width: root.target == i ? 2px : 0px;
+            Text {
+                x: 10px;
+                width: parent.width - 36px;
+                height: parent.height;
+                text: t.title;
+                overflow: elide;
+                vertical-alignment: center;
+                color: t.active ? white : Theme.text;
+            }
+            tab-ta := TouchArea {
+                mouse-cursor: pointer;
+                private property <bool> moving;
+                moved => {
+                    if (self.pressed && abs(self.mouse-x - self.pressed-x) > 5px) {
+                        self.moving = true;
+                        root.target = clamp(i + floor(self.mouse-x / root.cell), 0, root.tabs.length - 1);
+                    }
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.cancel) {
+                        root.target = -1;
+                        self.moving = false;
+                    } else if (e.button == PointerEventButton.middle && e.kind == PointerEventKind.up) {
+                        root.closed(i);
+                    } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                        let dest = root.target;
+                        root.target = -1;
+                        if (self.moving) {
+                            self.moving = false;
+                            if (dest >= 0 && dest != i) { root.moved(i,dest); }
+                        } else if (self.has-hover) { root.selected(i); }
+                    }
+                }
+                scroll-event(e) => {
+                    strip.content-x = clamp(strip.content-x + e.delta-y + e.delta-x, strip.width - strip.content-width, 0px);
+                    return accept;
+                }
+            }
+            Rectangle {
+                x: parent.width - 24px; y: 5px;
+                width: 18px; height: 18px;
+                border-radius: 9px;
+                background: close-ta.has-hover ? Theme.pressed : transparent;
+                Text { text: "×"; color: t.active ? white : Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                close-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.closed(i); }
+                }
+            }
+        }
+    }
+}

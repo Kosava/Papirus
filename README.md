@@ -16,7 +16,20 @@ Pretraga prikazuje pogotke dok obrađuje ostatak dokumenta. Oznaka `2/5…` zna�
 
 Papirus pamti putanje, položaj i zum za najviše 30 dokumenata u `$XDG_CONFIG_HOME/papirus/recent.tsv` (obično `~/.config/papirus/recent.tsv`). Za brisanje istorije zatvori Papirus i ukloni taj fajl. Rotacija važi samo tokom pregleda.
 
-### Novosti u 0.3.0
+### Novosti u 0.4.0
+
+- **Rezultati pretrage** — pokreni pretragu sa Ctrl+F i Enter. Kartica „Nađi” prikazuje strane i broj pogodaka. Klik vodi na prvi pogodak na izabranoj strani. F3 i Shift+F3 prolaze kroz pojedinačne pogotke.
+- **Redosled tabova** — prevuci naslov taba na drugi tab. Kada tabovi ne staju u prozor, pomeraj traku točkićem.
+- **Prezentacija** — F5 prikazuje jednu stranu preko celog ekrana. Strelice, Page Up i Page Down menjaju stranu, Home i End vode na početak i kraj. Klik na levu trećinu vraća unazad, a na ostatak ide napred. Esc, F5 ili desni klik završavaju prezentaciju na izabranoj strani.
+- **Veličina prozora** — pri zatvaranju se pamti veličina običnog prozora. Maksimizovan prozor i prikaz preko celog ekrana ne zamenjuju sačuvanu veličinu.
+
+### Podešavanja i obeleživači
+
+Meni ⋯ ili Ctrl+, otvara podešavanja. Obnova tabova i ponovno učitavanje izmenjenog PDF-a su opcioni. Pri pokretanju bez argumenata obnova vraća sačuvane tabove i aktivan dokument. Kada pokreneš Papirus sa putanjom, otvaraju se samo zadati dokumenti.
+
+Ctrl+B dodaje ili uklanja obeleživač trenutne strane. F12 otvara bočni panel, a ★ prikazuje obeleživače za aktivni dokument. Papirus čuva podešavanja, obeleživače i opcionu sesiju u `settings.json` pored `recent.tsv`. Brisanje liste nedavnih fajlova ne briše ove podatke.
+
+### Još opcija za čitanje
 
 - **Strane i sadržaj** — otvori bočni panel preko ☰ ili F12. Klik na minijaturu vodi na stranu. Minijature prikazuju izvorni dokument i učitavaju se oko vidljivog dela liste.
 - **Desni klik** na dokument otvara meni za kopiranje, izbor teksta, zum, štampu i noćno čitanje.
@@ -81,6 +94,7 @@ Paket uključuje PDFium. Trenutni PKGBUILD preskače proveru kontrolne sume te a
 | ↑ / ↓ | Skrol za malo |
 | ← / → ili p / n | Prethodna / sledeća strana |
 | Home / End | Prva / poslednja strana |
+| F5 | Pokreni ili završi prezentaciju |
 | F11 | Ceo ekran |
 | F12 | Sakrij / prikaži bočni panel |
 
@@ -101,7 +115,8 @@ Jedinični testovi rade bez grafičke sesije, instaliranog PDFium-a i štampača
 | Raspored, zum i kretanje | `src/layout.rs`, `src/navigation.rs` |
 | Tekst i pretraga | `src/selection.rs`, `src/search.rs` |
 | Tabovi, istorija dokumenata i štampa | `src/tabs.rs`, `src/session.rs`, `src/preferences.rs`, `src/printing.rs` |
-| Interfejs | `ui/app.slint`, `ui/thumbnails.slint` |
+| Prezentacija | `src/presentation.rs`, `ui/presentation.slint` |
+| Interfejs | `ui/app.slint`, `ui/theme.slint`, `ui/tabs.slint`, `ui/results.slint`, `ui/thumbnails.slint` |
 
 Pogledaj [plan razvoja](TODO.md) ili [prijavi problem](https://github.com/Kosava/Papirus/issues). Navedi distribuciju, verziju programa, korake za reprodukciju i očekivani rezultat. Primer PDF-a priloži samo ako ga smeš javno podeliti.
 
@@ -113,7 +128,7 @@ Izvorni kod Papirusa je pod [MIT licencom](LICENSE). PDFium i druge zavisnosti i
 
 Pokreni `bash packaging/build-test.sh` za pripremu razvojnog paketa za x86_64. Ako već imaš paket u korenu projekta, pokreni `bash probaj.sh` za pregled testnog PDF-a bez instalacije ili `bash probaj.sh /putanja/do/dokumenta.pdf` za svoj dokument.
 
-Za instalaciju razvojnog paketa koristi `sudo pacman -U ./papirus-0.3.0-1-x86_64.pkg.tar.zst`. Pri prvom pokretanju iz terminala pokretač koristi sistemski PDFium ako postoji u `/usr/lib`. U suprotnom preuzima izdanje 8044 sa GitHuba, proverava SHA-256 iz metapodataka izdanja i čuva biblioteku u korisničkom kešu. Za to su potrebni Python 3 i internet.
+Za instalaciju razvojnog paketa koristi `sudo pacman -U ./papirus-0.4.0-1-x86_64.pkg.tar.zst`. Pri prvom pokretanju iz terminala pokretač koristi sistemski PDFium ako postoji u `/usr/lib`. U suprotnom preuzima izdanje 8044 sa GitHuba, proverava SHA-256 iz metapodataka izdanja i čuva biblioteku u korisničkom kešu. Za to su potrebni Python 3 i internet.
 
 Za integracioni test sa stvarnim PDF-om pokreni iz korena projekta:
 
@@ -121,3 +136,22 @@ Za integracioni test sa stvarnim PDF-om pokreni iz korena projekta:
 python3 packaging/pdfium.py "$PWD/target/pdfium"
 LD_LIBRARY_PATH="$PWD/target/pdfium" cargo test --locked pdfium_reading_pipeline -- --ignored
 ```
+
+## Merenje performansi
+
+Posle pripreme PDFium-a pokreni iz korena projekta:
+
+```sh
+LD_LIBRARY_PATH="$PWD/target/pdfium" python3 tools/bench.py
+```
+
+Skripta generiše dva PDF-a u privremenom direktorijumu i za svaki pokreće pet zasebnih procesa. Prva slika uključuje inicijalizaciju PDFium-a, otvaranje, dimenzije svih strana, sadržaj i renderovanje prve strane u širini od 1200 px. Pretraga obuhvata ceo dokument. Vršna memorija je Linux VmHWM testnog procesa. Merenje ne uključuje grafički prozor ni GPU.
+
+Medijane na AMD Ryzen 5 8500G, CachyOS x86_64, PDFium 8044, Rust test profil bez optimizacije. Prva vrednost je početna implementacija 0.3.0 sa istim mernim kodom, druga je 0.4.0.
+
+| Generisani dokument | Prva slika (ms) | Pretraga (ms) | Vršna memorija (KiB) |
+|---|---:|---:|---:|
+| 1.000 tekstualnih strana, 42.000 pogodaka | 64,96 → 38,89 | 164,58 → 165,58 | 55.024 → 48.232 |
+| 100 strana sa istom rasterskom slikom bez teksta | 31,91 → 29,28 | 0,47 → 0,48 | 54.056 → 47.404 |
+
+Sintetički uzorci dele resurse između strana. Knjige sa različitim skenovima mogu imati znatno drugačije rezultate.

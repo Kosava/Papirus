@@ -1,0 +1,20 @@
+export component Presentation inherits Rectangle {
+    in property <image> slide;
+    in property <int> page;
+    in property <int> count;
+    callback action(string);
+    background: black;
+    Image { width: parent.width; height: parent.height; source: root.slide; image-fit: contain; }
+    area := TouchArea {
+        clicked => { root.action(self.mouse-x < root.width / 3 ? "slide-prev" : "slide-next"); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) { root.action("slide-close"); }
+        }
+    }
+    if area.has-hover : Rectangle {
+        width: 104px; height: 32px; x: parent.width - self.width - 16px; y: parent.height - 48px;
+        border-radius: 16px;
+        background: #101820bb;
+        Text { text: root.page + " / " + root.count; horizontal-alignment: center; vertical-alignment: center; color: white; }
+    }
+}

@@ -7,6 +7,7 @@ use std::time::SystemTime;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
+    window_size: Option<(f32, f32)>,
     restore_tabs: bool,
     auto_reload: bool,
     dark: Option<bool>,
@@ -17,6 +18,11 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
+    fn normal_size(&self) -> Option<slint::LogicalSize> {
+        self.window_size
+            .filter(|(w, h)| (640.0..=16384.0).contains(w) && (360.0..=16384.0).contains(h))
+            .map(|(w, h)| slint::LogicalSize::new(w, h))
+    }
     pub(super) fn load() -> Self {
         state_file()
             .and_then(|p| fs::read(p.with_file_name("settings.json")).ok())
@@ -102,6 +108,9 @@ impl Watch {
 impl App {
     pub(super) fn init_preferences(&self, ui: &AppWindow) {
         let prefs = self.prefs.borrow();
+        if let Some(size) = prefs.normal_size() {
+            ui.window().set_size(size);
+        }
         ui.set_version(env!("CARGO_PKG_VERSION").into());
         ui.set_restore_tabs(prefs.restore_tabs);
         ui.set_auto_reload(prefs.auto_reload);
@@ -114,6 +123,17 @@ impl App {
     pub(super) fn save_preferences(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let mut prefs = self.prefs.borrow_mut();
+        let window = ui.window();
+        if !window.is_fullscreen()
+            && !window.is_maximized()
+            && !window.is_minimized()
+            && !ui.get_presenting()
+        {
+            let size = window.size().to_logical(window.scale_factor());
+            if size.width >= 640. && size.height >= 360. {
+                prefs.window_size = Some((size.width, size.height));
+            }
+        }
         prefs.auto_reload = ui.get_auto_reload();
         prefs.restore_tabs = ui.get_restore_tabs();
         prefs.inverted = ui.get_inverted();
@@ -179,7 +199,11 @@ impl App {
 
     pub(super) fn check_file(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if !ui.get_auto_reload() || !ui.get_has_doc() || ui.get_print_open() || ui.get_dialog() != 0
+        if ui.get_presenting()
+            || !ui.get_auto_reload()
+            || !ui.get_has_doc()
+            || ui.get_print_open()
+            || ui.get_dialog() != 0
         {
             return;
         }
@@ -198,6 +222,20 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_size_roundtrip_and_legacy_settings() {
+        let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(prefs.normal_size().is_none());
+        prefs.window_size = Some((1200., 800.));
+        let saved: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(
+            saved.normal_size(),
+            Some(slint::LogicalSize::new(1200., 800.))
+        );
+        prefs.window_size = Some((1., 0.));
+        assert!(prefs.normal_size().is_none());
+    }
     #[test]
     fn bookmarks_roundtrip_and_toggle() {
         let mut p = Preferences::default();

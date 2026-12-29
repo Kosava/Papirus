@@ -29,6 +29,8 @@ impl App {
         }
         self.reset_hits(); // ukloni stara isticanja
         ui.set_search_info("Tražim…".into());
+        ui.set_show_results(true);
+        ui.set_sidebar_visible(true);
         let _ = self.tx.send(Cmd::Search { query: q, id });
     }
 
@@ -41,6 +43,15 @@ impl App {
         let first = v.hits.is_empty() && !hits.is_empty();
         let affected = v.append_hits(hits);
         v.search_done = done;
+        // Radnik šalje sve pogotke iste strane u jednoj grupi.
+        for page in &affected {
+            let ids = &v.hits_by_page[page];
+            self.results.push(SearchRow {
+                page: *page as i32,
+                first: ids[0] as i32,
+                count: ids.len() as i32,
+            });
+        }
         ui.set_search_info(v.search_label());
         drop(v);
         self.update_rows(&affected);
@@ -62,7 +73,16 @@ impl App {
         }
     }
 
+    pub(super) fn clear_results(&self) {
+        self.results.set_vec(vec![]);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_show_results(false);
+            ui.set_hit_page(-1);
+        }
+    }
+
     fn reset_hits(&self) {
+        self.clear_results();
         let mut v = self.v.borrow_mut();
         let affected: Vec<_> = v.hits_by_page.drain().map(|(p, _)| p).collect();
         v.hits.clear();
@@ -84,15 +104,25 @@ impl App {
     }
 
     pub(super) fn step_hit(&self, dir: i32) {
+        let v = self.v.borrow();
+        if v.hits.is_empty() {
+            return;
+        }
+        let index = (v.hit_cur as i32 + dir).rem_euclid(v.hits.len() as i32) as usize;
+        drop(v);
+        self.select_hit(index);
+    }
+
+    pub(super) fn select_hit(&self, index: usize) {
         let old_page;
         {
             let mut v = self.v.borrow_mut();
             let n = v.hits.len();
-            if n == 0 {
+            if index >= n {
                 return;
             }
             old_page = v.hits[v.hit_cur].page;
-            v.hit_cur = ((v.hit_cur as i32 + dir).rem_euclid(n as i32)) as usize;
+            v.hit_cur = index;
         }
         self.update_rows(&[old_page]);
         self.show_hit();
@@ -107,6 +137,7 @@ impl App {
                 return;
             }
             let h = &v.hits[v.hit_cur];
+            ui.set_hit_page(h.page as i32);
             let (rw, rh) = v.raw[h.page];
             let r = &h.rects[0];
             let top_v = to_disp(v.rot, rw, rh, r[0], r[1])

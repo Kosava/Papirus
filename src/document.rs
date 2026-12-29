@@ -15,6 +15,19 @@ fn bind_pdfium() -> Result<Box<dyn PdfiumLibraryBindings>, PdfiumError> {
     Pdfium::bind_to_system_library()
 }
 
+// PDFium može da pročita dimenzije bez otvaranja sadržaja svake strane.
+fn page_dimensions(doc: &PdfDocument) -> Result<Vec<(f32, f32)>, PdfiumError> {
+    let pages = doc.pages();
+    (0..pages.len())
+        .map(|i| match pages.page_size(i) {
+            Ok(r) if r.width().value > 0. && r.height().value > 0. => {
+                Ok((r.width().value, r.height().value))
+            }
+            _ => pages.get(i).map(|p| (p.width().value, p.height().value)),
+        })
+        .collect()
+}
+
 fn collect_toc(doc: &PdfDocument) -> Vec<TocEntry> {
     let mut out = Vec::new();
     for b in doc.bookmarks().iter() {
@@ -158,11 +171,18 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
                 } {
                     Ok(d) => {
                         cache.clear();
-                        let sizes: Vec<(f32, f32)> = d
-                            .pages()
-                            .iter()
-                            .map(|p| (p.width().value, p.height().value))
-                            .collect();
+                        let sizes = match page_dimensions(&d) {
+                            Ok(sizes) => sizes,
+                            Err(e) => {
+                                let msg = format!("Ne mogu da pročitam dimenzije strana: {e}");
+                                post(move |app| {
+                                    if serial == app.shared.doc.load(Relaxed) {
+                                        app.show_error(msg)
+                                    }
+                                });
+                                continue;
+                            }
+                        };
                         let toc = collect_toc(&d);
                         let title = path
                             .file_stem()
@@ -195,6 +215,24 @@ pub(super) fn worker(rx: Receiver<Cmd>, shared: Arc<Shared>) {
                     }
                 },
 
+                Cmd::Slide {
+                    page,
+                    width,
+                    rot,
+                    id,
+                    inverted,
+                } => {
+                    if id != shared.slide.load(Relaxed) {
+                        continue;
+                    }
+                    let mut image = doc.as_ref().and_then(|d| render_page(d, page, width, rot));
+                    if inverted {
+                        if let Some(buf) = &mut image {
+                            renderer::invert_rgb(buf.make_mut_bytes());
+                        }
+                    }
+                    post(move |app| app.slide_ready(id, image));
+                }
                 Cmd::Thumbnail { page, doc: serial } => {
                     if serial != shared.doc.load(Relaxed)
                         || page < shared.thumb_lo.load(Relaxed)
@@ -383,6 +421,7 @@ mod tests {
             .load_pdf_from_byte_slice(include_bytes!("../tests/fixtures/reading.pdf"), None)
             .unwrap();
         assert_eq!(doc.pages().len(), 2);
+        assert_eq!(page_dimensions(&doc).unwrap(), [(400., 200.), (200., 400.)]);
         let page = doc.pages().get(0).unwrap();
         let text = page.text().unwrap();
         assert_eq!(text.all().trim(), "Papirus PDF test");
@@ -420,4 +459,50 @@ mod tests {
                 .any(|px| px[0] < 128 && px[3] > 0));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "manual PDFium benchmark via tools/bench.py"]
+fn measure_pdf() {
+    let path =
+        std::env::var_os("PAPIRUS_BENCH").unwrap_or_else(|| "tests/fixtures/reading.pdf".into());
+    let start = std::time::Instant::now();
+    let engine = Pdfium::new(bind_pdfium().unwrap());
+    let d = engine.load_pdf_from_file(&path, None).unwrap();
+    let sizes = page_dimensions(&d).unwrap();
+    std::hint::black_box((sizes, collect_toc(&d)));
+    let image = render_page(&d, 0, 1200, 0).unwrap();
+    let first = start.elapsed();
+    let search = std::time::Instant::now();
+    let current = AtomicU64::new(1);
+    let mut job = SearchJob {
+        query: "Papirus".into(),
+        id: 1,
+        next: 0,
+    };
+    let mut results = Vec::new();
+    loop {
+        let (hits, done) = job.advance(&d, &current).unwrap();
+        results.extend(hits);
+        if done {
+            break;
+        }
+    }
+    let elapsed = search.elapsed();
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let peak = status
+        .lines()
+        .find(|l| l.starts_with("VmHWM:"))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    println!(
+        "METRICS {:.2} {:.2} {}",
+        first.as_secs_f64() * 1000.,
+        elapsed.as_secs_f64() * 1000.,
+        peak
+    );
+    std::hint::black_box((image, results));
 }

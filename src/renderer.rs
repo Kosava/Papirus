@@ -50,6 +50,13 @@ pub(super) fn render_page(
     if rgba.len() < w * h * 4 {
         return None;
     }
+    if rot == 0 {
+        return Some(SharedPixelBuffer::clone_from_slice(
+            &rgba[..w * h * 4],
+            w as u32,
+            h as u32,
+        ));
+    }
     let (data, nw, nh) = rotate_rgba(&rgba[..w * h * 4], w, h, rot);
     Some(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         &data, nw as u32, nh as u32,

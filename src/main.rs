@@ -26,6 +26,7 @@ mod document;
 mod layout;
 mod navigation;
 mod preferences;
+mod presentation;
 mod printing;
 mod renderer;
 mod search;
@@ -55,7 +56,8 @@ const MAX_RECENT: usize = 30;
 /// Atomi koje dele UI i radnik (za odbacivanje zastarelih zahteva).
 #[derive(Default)]
 struct Shared {
-    gen: AtomicU64,    // generacija zuma/dokumenta; stari zahtevi za render se preskaču
+    slide: AtomicU64,
+    gen: AtomicU64, // generacija zuma/dokumenta; stari zahtevi za render se preskaču
     search: AtomicU64, // id trenutne pretrage
     doc: AtomicU64, // serijski broj dokumenta (linkovi i selekcija iz starog dokumenta se odbacuju)
     sel: AtomicU64, // id trenutne selekcije
@@ -87,6 +89,13 @@ struct LinkInfo {
 }
 
 enum Cmd {
+    Slide {
+        page: usize,
+        width: u32,
+        rot: u8,
+        id: u64,
+        inverted: bool,
+    },
     Open(PathBuf, Option<String>, u64),
     Thumbnail {
         page: usize,
@@ -254,6 +263,8 @@ impl View {
 }
 
 struct App {
+    slide: std::cell::Cell<Option<presentation::Slide>>,
+    results: Rc<VecModel<SearchRow>>,
     prefs: RefCell<preferences::Preferences>,
     watch: RefCell<preferences::Watch>,
     reload: std::cell::Cell<Option<(u8, bool, bool)>>,
@@ -295,7 +306,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let thumbs = Rc::new(VecModel::<Image>::default());
     ui.set_thumbnails(ModelRc::from(thumbs.clone()));
+    let results = Rc::new(VecModel::<SearchRow>::default());
+    ui.set_results(ModelRc::from(results.clone()));
     let app = Rc::new(App {
+        slide: std::cell::Cell::new(None),
+        results,
         prefs: RefCell::new(preferences::Preferences::load()),
         watch: RefCell::default(),
         reload: std::cell::Cell::new(None),
@@ -380,6 +395,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    ui.on_tab_moved({
+        let app = app.clone();
+        move |from, to| app.move_tab(from as usize, to as usize)
+    });
+    ui.on_result_clicked({
+        let app = app.clone();
+        move |index| app.select_hit(index as usize)
+    });
     ui.on_tab_clicked({
         let app = app.clone();
         move |i| app.switch_to(i.max(0) as usize)
@@ -410,6 +433,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let app = app.clone();
         move || {
             app.remember_current();
+            app.save_preferences();
             slint::CloseRequestResponse::HideWindow
         }
     });
@@ -434,7 +458,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     ui.run()?;
-    app.save_preferences();
     app.remember_current();
     Ok(())
 }
